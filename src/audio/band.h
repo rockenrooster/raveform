@@ -362,6 +362,7 @@ private:
     audio::EngineProfile profile_, profileStart_;
     // M5 (start-up): the later Tracks' risers baked behind the game on a first launch, then the cache written.
     std::thread bakeThread_;
+    bool bakeSteps_ = false;  // docs/WEB.md: the browser's one thread bakes the later Tracks a piece a frame (update())
     char cachePath_[512] = {};
     u64 cacheKey_ = 0;
     bool profiling_ = false;

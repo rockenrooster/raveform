@@ -49,7 +49,8 @@ public:
     // them, and kit() / riser() leave out one not baked yet; complete() says when all are.
     // (firstTrack: the Track the run starts in, baked at once.)
     bool bake(const MusicData& music, u32 sampleRate, bool deferRisers = false, u32 firstTrack = 0);
-    bool bakeDeferred(const MusicData& music, u32 sampleRate);
+    // maxUnits (docs/WEB.md, one thread): at most that many Tracks' kits or risers, the next call going on from there.
+    bool bakeDeferred(const MusicData& music, u32 sampleRate, u32 maxUnits = ~0u);
     bool complete() const;
     void release();
     // M3 stage B (start-up): the baked bank on disk (TECH_SPEC 11: cached baked audio). key names what

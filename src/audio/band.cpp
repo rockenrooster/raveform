@@ -19,6 +19,7 @@
 #include "core/alloc_counter.h"
 #include "core/lead_rule.h"
 #include "core/log.h"
+#include "core/platform.h"
 #include "core/save_file.h"
 
 namespace rf {
@@ -28,9 +29,11 @@ using namespace audio;
 namespace {
 
 constexpr double kFallbackExtraMs = 10.0;     // device latency beyond the buffer when there is no timestamp
-constexpr double kSnapMs = 25.0;              // a heard-clock error larger than this snaps instead of slewing
+// (docs/WEB.md: a browser hands its audio over in 2048-frame blocks from a busy main thread, so the write-head estimate wanders by
+// tens of ms from block to block: there only a large error snaps, and the rest is slewed out slowly, which averages the wander)
+constexpr double kSnapMs = RF_WEB ? 150.0 : 25.0;  // a heard-clock error larger than this snaps instead of slewing
 constexpr i64 kTimestampMaxAgeNs = 500000000; // an older device timestamp is stale (fresh ones are a few ms old)
-constexpr double kSlew = 0.1;                 // share of the error corrected per frame
+constexpr double kSlew = RF_WEB ? 0.03 : 0.1;      // share of the error corrected per frame
 constexpr double kLeadRuleCapMs = 80.0;       // TECH_SPEC 6.3: min(outputLatency, 80 ms)
 constexpr i64 kHapticGapNs = 120000000;       // at most one light tick per 120 ms
 constexpr double kHapticGhostVelocity = 0.5;  // M5: kicks softer than this (ghost notes) give no tick
@@ -150,11 +153,15 @@ bool Band::init(const AudioArgs& args, const BandDefaults& defaults, AudioDevice
             }
             std::snprintf(cachePath_, sizeof cachePath_, "%s", cache);
             cacheKey_ = key;
+#if RF_WEB
+            bakeSteps_ = true;  // docs/WEB.md: one thread; update() bakes them a piece a frame
+#else
             bakeThread_ = std::thread([this] {
                 bank_->bakeDeferred(*music_, rate_);
                 if (!bank_->complete() || !bank_->saveCache(cachePath_, cacheKey_))
                     RF_WARN("audio: could not cache the baked one-shots (%s)", cachePath_);
             });
+#endif
         }
     }
     if (!engine_->init(*music_, *bank_, rate_, 1)) {
@@ -463,6 +470,16 @@ void Band::computeShots(i64 nowNs, i64 displayLeadNs) {
 
 void Band::update(i64 displayLeadNs) {
     if (!active_) return;
+#if RF_WEB
+    if (bakeSteps_) {
+        // docs/WEB.md: the later Tracks' kits and risers, one a frame (a Track change is minutes away), then cached.
+        bank_->bakeDeferred(*music_, rate_, 1);
+        if (bank_->complete()) {
+            bakeSteps_ = false;
+            if (!bank_->saveCache(cachePath_, cacheKey_)) RF_WARN("audio: could not cache the baked one-shots (%s)", cachePath_);
+        }
+    }
+#endif
     const i64 t0 = audioNowNs();
     // The route: after every (re)open, ask what the stream plays on (Bluetooth adds unreported delay).
     const u32 gen = device_ ? device_->generation() : 0;

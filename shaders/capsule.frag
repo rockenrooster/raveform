@@ -15,6 +15,17 @@ layout(location = 3) flat in vec3 vShape;
 
 layout(location = 0) out mediump vec4 outColor;
 
+#ifdef RF_WEB
+// docs/WEB.md: WebGL's canvas is 8-bit and does not encode sRGB as the swapchain does, so a pass drawn into it after the tone map
+// (the threat layer, the screens' backings, the HUD) encodes its display-linear colour here (rfEncode 1); the scene leaves it (0).
+// The Vulkan build never defines RF_WEB: its SPIR-V is unchanged.
+uniform highp float rfEncode;
+mediump float rfEncode1(mediump float x) {
+    x = max(x, 0.0);  // (above 1 stays above 1: the edge brightening before the 8-bit clamp, as on the swapchain)
+    return x <= 0.0031308 ? 12.92 * x : 1.055 * pow(x, 1.0 / 2.4) - 0.055;
+}
+#endif
+
 void main() {
     float len = vShape.x;
     float r = vShape.y;
@@ -42,5 +53,8 @@ void main() {
     mediump float cover = clamp(r + 0.5 - dist, 0.0, 1.0) * cut;
     mediump float t = len > 1e-4 ? clamp(along / len, 0.0, 1.0) : 0.0;
     mediump vec3 c = mix(vC0, vC1, t);
+#ifdef RF_WEB
+    if (rfEncode > 0.5) c = vec3(rfEncode1(c.r), rfEncode1(c.g), rfEncode1(c.b));
+#endif
     outColor = vec4(c * cover, cover) * opacity;
 }

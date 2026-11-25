@@ -21,6 +21,11 @@
 #if RF_IOS
 #include "platform/ios/ios_glue.h"
 #endif
+#if RF_WEB
+#include <emscripten.h>
+
+#include "platform/web/web_glue.h"
+#endif
 
 #if defined(__ANDROID__)
 #include "platform/android/android_glue.h"
@@ -47,11 +52,28 @@ constexpr bool kValidationDefault = false;
 }  // namespace
 
 int App::run(int argc, char** argv) {
-    if (!parseArgs(argc, argv, args_)) return 2;
+#if RF_WEB
+    web::pageArgs(argc, argv);  // docs/WEB.md: the page's query string, "?tier=low&overlay"
+#endif
+    if (!parseArgs(argc, argv, args_)) {
+#if RF_WEB
+        web::startFailed();
+#endif
+        return 2;
+    }
     if (!init()) {
         shutdown();
+#if RF_WEB
+        web::startFailed();
+#endif
         return 1;
     }
+#if RF_WEB
+    // docs/WEB.md: the browser runs the loop, one pass an animation frame (the app is static: it outlives run(), which the
+    // browser leaves at once).
+    emscripten_set_main_loop_arg([](void* self) { static_cast<App*>(self)->webPass(); }, this, 0, true);
+    return 0;
+#endif
     while (!quit_) {
         const u64 loopStart = nowNs();
         if (bench_.active()) cpuAtLoopStart_ = FrameProbe::currentCpu();
@@ -76,6 +98,28 @@ int App::run(int argc, char** argv) {
     shutdown();
     return exitCode_;
 }
+
+#if RF_WEB
+// One pass of run()'s loop, called by the browser every animation frame (docs/WEB.md). A hidden page gets no passes; the game
+// closing (a picture taken, a test done) stops the loop and leaves the last frame on the page.
+void App::webPass() {
+    const u64 loopStart = nowNs();
+    SDL_Event e;
+    while (SDL_PollEvent(&e)) handleEvent(e);
+    eventsDoneNs_ = nowNs();
+    if (!quit_ && !minimized_ && !backgrounded_) {
+        frame(loopStart);
+        if (frames_ == 1) web::firstFrameShown();
+    } else {
+        discontinuity_ = true;
+    }
+    if (quit_) {
+        RF_LOG("exit: %llu frames, code %d", static_cast<unsigned long long>(frames_), exitCode_);
+        emscripten_cancel_main_loop();
+        shutdown();
+    }
+}
+#endif
 
 bool App::init() {
     logArgs(args_);
@@ -111,6 +155,19 @@ bool App::init() {
     // docs/IOS.md: full screen at the panel's native pixels (Info.plist's launch screen keeps iOS from scaling it).
     window_ = SDL_CreateWindow("RAVEFORM", 0, 0, SDL_WINDOW_VULKAN | SDL_WINDOW_FULLSCREEN | SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_BORDERLESS);
     ios::deviceModel(device_, sizeof device_);
+    std::snprintf(os_, sizeof os_, "%s", SDL_GetPlatform());
+#elif RF_WEB
+    // docs/WEB.md: the page's canvas filling the page, at the page's pixel ratio (web/index.html caps it), drawn by WebGL2 (an
+    // OpenGL ES 3.0 context: opaque, no depth, no multisampling; the renderer's targets are its own).
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
+    SDL_GL_SetAttribute(SDL_GL_ALPHA_SIZE, 0);
+    SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 0);
+    SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE, 0);
+    SDL_GL_SetAttribute(SDL_GL_MULTISAMPLEBUFFERS, 0);
+    window_ = SDL_CreateWindow("RAVEFORM", 0, 0, SDL_WINDOW_OPENGL | SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_FILL_DOCUMENT);
+    std::snprintf(device_, sizeof device_, "%s", web::touchFirst() ? "browser (touch)" : "browser");
     std::snprintf(os_, sizeof os_, "%s", SDL_GetPlatform());
 #else
     // --offscreen (the user's rule: PC test runs stay off screen): created hidden, as a utility window (no taskbar
@@ -204,6 +261,21 @@ bool App::init() {
     }
     refreshDisplay();
     if (!renderer_.init(window_, rd, look_)) return false;
+#if RF_WEB
+    if (tierFromDevice) {
+        // docs/WEB.md: a browser has no GPU timers to measure a tier with (the first-launch probe): Medium on a phone, High on a
+        // computer, or the player's choice in the settings; the governor still trims effects when frames run late.
+        tierFromDevice = false;
+        autoTier_ = web::touchFirst() ? Tier::Medium : Tier::High;
+        tier_ = tierSettings(autoTier_);
+        tierSource_ = "browser default";
+        if (interactiveGame && playerSettings.effectsTier > 0) {
+            tier_ = tierSettings(static_cast<Tier>(playerSettings.effectsTier - 1));
+            tierSource_ = "settings";
+        }
+        applyCuts(tier_, args_.cuts);
+    }
+#endif
     if (tierFromDevice) {
         char* pref = SDL_GetPrefPath("raveform", "raveform");  // start-up only (allocates)
         std::snprintf(tierCachePath_, sizeof tierCachePath_, "%stier.txt", pref ? pref : "");
@@ -272,6 +344,9 @@ bool App::init() {
     bandDefaults.game = gameScenario;
     bandDefaults.waiting = &App::loadingTrampoline;  // the first launch's bake: a loading screen, not a black one
     bandDefaults.waitingUser = this;
+#if RF_WEB
+    bandDefaults.waiting = nullptr;  // docs/WEB.md: one thread, and a frame drawn inside init() never shows: the page's own screen waits
+#endif
     if (!band_.init(args_.audio, bandDefaults, &audio_)) return false;
     if (std::strcmp(args_.scenario, "audio_test") == 0 || std::strcmp(args_.scenario, "sync") == 0) {
         audioScene_.init(std::strcmp(args_.scenario, "sync") == 0 ? AudioScene::Kind::Sync : AudioScene::Kind::AudioTest, band_,
@@ -374,6 +449,11 @@ bool App::init() {
         // come out a little smaller there).
         const float density = SDL_GetWindowDisplayScale(window_);
         if (density > 0.0f) po.pxPerMm = density * 163.0f / 25.4f;
+#elif RF_WEB
+        // docs/WEB.md: on a phone's browser the display scale is canvas pixels a CSS pixel, and a CSS pixel there is about 1/160
+        // inch (an iPhone's point is 1/163); a computer's browser keeps the desktop's layout.
+        const float density = SDL_GetWindowDisplayScale(window_);
+        if (density > 0.0f && web::touchFirst()) po.pxPerMm = density * 160.0f / 25.4f;
 #endif
         if (!play_.init(po, look_, palettes_, *palette_, glyphs_, font_, tier_, &band_)) return false;
         play_.setReduceFlashing(args_.reduceFlashing);
@@ -428,8 +508,10 @@ bool App::init() {
         }
     }
     // Governor v1: on for interactive stages; benchmarks keep the tier fixed (TECH_SPEC 5.4).
+    // (docs/WEB.md: not in a browser unless asked, ?governor=1: there the audio is rendered between the frames on the one thread, so
+    // frames run late whatever the GPU, and with no GPU timers it could never step back up; the tier stays the default or SETTINGS')
     governorOn_ = (content_ == Content::Stage || content_ == Content::Play) &&
-                  (args_.governor == 1 || (args_.governor < 0 && !benchScenario && !pictureRun));
+                  (args_.governor == 1 || (args_.governor < 0 && !benchScenario && !pictureRun && !RF_WEB));
     governor_.reset(tier_.tier, static_cast<float>(renderer_.pacer().targetIntervalNs() * 1e-6));
     if (tierProbe_.active) {
         // First launch on this GPU: measure the endgame stage tier by tier (TECH_SPEC 5.4).
@@ -569,7 +651,7 @@ void App::handleEvent(const SDL_Event& e) {
         case SDL_EVENT_KEY_DOWN:
             if (e.key.repeat) break;
             if (e.key.key == SDLK_ESCAPE || e.key.key == SDLK_AC_BACK) {
-                quit_ = true;
+                quit_ = !RF_WEB;  // (docs/WEB.md: a page is closed by its tab, not by a key)
             } else if (e.key.key == SDLK_F1) {
                 overlayOn_ = !overlayOn_;
                 if (overlayOn_) refreshOverlay(nowNs());
@@ -626,6 +708,10 @@ void App::handleEvent(const SDL_Event& e) {
         case SDL_EVENT_WINDOW_RESTORED:
         case SDL_EVENT_WINDOW_SHOWN:
             minimized_ = false;
+            if (RF_WEB && e.type == SDL_EVENT_WINDOW_SHOWN) enterForeground();  // docs/WEB.md: the page visible again
+            break;
+        case SDL_EVENT_WINDOW_HIDDEN:
+            if (RF_WEB) enterBackground();  // docs/WEB.md: another tab or app: the run pauses and the band stops, as on a phone
             break;
         case SDL_EVENT_FINGER_DOWN:
             touchDown(e.tfinger.fingerID, normalizedToLogical(e.tfinger.x, e.tfinger.y));

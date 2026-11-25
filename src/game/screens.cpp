@@ -20,6 +20,9 @@
 #if defined(__ANDROID__)
 #include "platform/android/android_glue.h"
 #endif
+#if RF_WEB
+#include "platform/web/web_glue.h"
+#endif
 
 namespace rf {
 
@@ -252,6 +255,9 @@ bool Ui::hover(Vec2 a, Vec2 b) const {
     (void)b;
     return false;  // (a touch screen has no hover: the pointer stays where the finger lifted)
 #else
+#if RF_WEB
+    if (web::touchFirst()) return false;  // (docs/WEB.md: a phone's browser, the same)
+#endif
     return !p_.down && inside(a, b);
 #endif
 }
@@ -591,12 +597,14 @@ void Play::drawTitleControls(Ui& ui, const TitleLook& tl, bool taps) {
         setHudFade(tl.side);
         if (modeShown(sim::Mode::OneTrack)) drawModePill(ui, sink, tl.sideTaps && taps, tl.pillPressed);
         const float y = 800.0f * s + sink, capY = y + (52.0f + 28.0f + 12.0f) * s;
+#if !RF_WEB  // (docs/WEB.md: co-op is the apps' own; a browser cannot send the game's UDP)
         if (ui.pill(11, {cx - 560.0f * s, y}, {340.0f * s, 104.0f * s}, "CO-OP", 30.0f * s, false) && tl.sideTaps && taps) {
             if (band_) band_->playSfx(audio::Sfx::UiConfirm);
             openCoop();
         }
-        if (ui.pill(12, {cx + 560.0f * s, y}, {340.0f * s, 104.0f * s}, "SETTINGS", 30.0f * s, false) && tl.sideTaps && taps) openSettings(Screen::Title);
         ui.text({cx - 560.0f * s, capY}, 12.0f * s, white, 0.5f, "2-4 PLAYERS   ONE WI-FI");
+#endif
+        if (ui.pill(12, {cx + 560.0f * s, y}, {340.0f * s, 104.0f * s}, "SETTINGS", 30.0f * s, false) && tl.sideTaps && taps) openSettings(Screen::Title);
         ui.text({cx + 560.0f * s, capY}, 12.0f * s, white, 0.5f, "SOUND   CONTROLS   LOOK");
     }
     // Best, bottom left in gold (M8: the best of the mode on the pill); the note, bottom right.

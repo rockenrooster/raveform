@@ -13,6 +13,7 @@
 // buffer holds every frame's dynamic instances, one the stateless spark ring, one the static glyph
 // meshes, one the replayed scene file (if any).
 
+#include "core/platform.h"
 #include "core/types.h"
 #include "gfx/capsule.h"
 #include "gfx/frame_pacer.h"
@@ -486,6 +487,13 @@ private:
         int rotationDeg = 0;
         VkFormat format = VK_FORMAT_UNDEFINED;
     } capture_;
+#if RF_WEB
+    // docs/WEB.md: the WebGL2 renderer (gfx/web/renderer_gl.cpp) keeps its GL objects here; it fills the Vulkan-typed fields the app
+    // reads (the swapchain's sizes, the device's name) and leaves the rest unused.
+    struct Gl;
+    Gl* gl_ = nullptr;
+    bool createTargetsGl(VkExtent2D logical);
+#endif
 };
 
 }  // namespace rf

@@ -30,6 +30,13 @@ else()
   set(RF_IOS OFF)
 endif()
 
+# The browser build (docs/WEB.md): Emscripten (scripts/build-web.ps1), WebGL2 instead of Vulkan, one thread; served by the PC.
+if(EMSCRIPTEN)
+  set(RF_WEB ON)
+else()
+  set(RF_WEB OFF)
+endif()
+
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
   set(CMAKE_BUILD_TYPE Debug CACHE STRING "Build type" FORCE)
 endif()
@@ -84,9 +91,17 @@ endif()
 add_subdirectory(${RF_TP}/SDL ${CMAKE_CURRENT_BINARY_DIR}/SDL)
 
 # ---- volk + the pinned Vulkan headers (same copy on both platforms) ---------------------------
+if(RF_WEB)
+  # docs/WEB.md: no Vulkan in a browser. The headers stay for the renderer's interface types (the WebGL2 renderer fills them);
+  # volk is not compiled, and nothing calls a Vulkan function.
+  add_library(rf_volk INTERFACE)
+  target_include_directories(rf_volk SYSTEM INTERFACE ${RF_TP}/vulkan-headers/include ${RF_TP}/volk)
+  target_compile_definitions(rf_volk INTERFACE VK_NO_PROTOTYPES)
+else()
 add_library(rf_volk STATIC ${RF_TP}/volk/volk.c)
 target_include_directories(rf_volk SYSTEM PUBLIC ${RF_TP}/vulkan-headers/include ${RF_TP}/volk)
 target_compile_definitions(rf_volk PUBLIC VK_NO_PROTOTYPES)
+endif()
 if(ANDROID)
   # The surface is created from our own ANativeWindow reference (vkCreateAndroidSurfaceKHR).
   target_compile_definitions(rf_volk PUBLIC VK_USE_PLATFORM_ANDROID_KHR)
@@ -94,7 +109,9 @@ if(ANDROID)
 endif()
 
 # ---- Shaders: GLSL -> SPIR-V 1.3 (Vulkan 1.1) embedded as C arrays ---------------------------
-if(ANDROID)
+# (the browser build: GLSL ES 3.00 instead, by cmake/GlslToEs.cmake, embedded as strings: <name>.es.inc)
+if(RF_WEB)
+elseif(ANDROID)
   find_program(RF_GLSLC glslc
     HINTS ${ANDROID_NDK}/shader-tools/windows-x86_64 ${ANDROID_NDK}/shader-tools/linux-x86_64
           ${ANDROID_NDK}/shader-tools/darwin-x86_64 ${CMAKE_ANDROID_NDK}/shader-tools/windows-x86_64
@@ -102,7 +119,7 @@ if(ANDROID)
 else()
   find_program(RF_GLSLC glslc HINTS $ENV{VULKAN_SDK}/Bin $ENV{VULKAN_SDK}/bin)
 endif()
-if(NOT RF_GLSLC)
+if(NOT RF_GLSLC AND NOT RF_WEB)
   message(FATAL_ERROR "glslc not found (desktop: VULKAN_SDK, Android: NDK shader-tools)")
 endif()
 
@@ -139,6 +156,17 @@ foreach(entry ${RF_SHADERS})
     set(stage vert)
   else()
     set(stage frag)
+  endif()
+  if(RF_WEB)
+    set(out ${RF_GEN}/${name}.es.inc)
+    add_custom_command(OUTPUT ${out}
+      COMMAND ${CMAKE_COMMAND} -DIN=${RF_ROOT}/shaders/${source} -DOUT=${out} -DSTAGE=${stage} -P ${RF_ROOT}/cmake/GlslToEs.cmake
+      DEPENDS ${RF_ROOT}/shaders/${source} ${RF_ROOT}/cmake/GlslToEs.cmake
+      COMMENT "glsl es ${name}"
+      JOB_POOL rf_jobs
+      VERBATIM)
+    list(APPEND RF_GENERATED ${out})
+    continue()
   endif()
   add_custom_command(OUTPUT ${out}
     COMMAND ${RF_GLSLC} --target-env=vulkan1.1 -O -Werror -fshader-stage=${stage} ${extra} -mfmt=c -o ${out} ${RF_ROOT}/shaders/${source}
@@ -497,6 +525,11 @@ if(RF_IOS)
   list(APPEND RF_CORE_SOURCES src/platform/ios/ios_glue.mm)
   set_source_files_properties(src/platform/ios/ios_glue.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
 endif()
+if(RF_WEB)
+  # docs/WEB.md: the WebGL2 renderer in place of the Vulkan one (the same Renderer interface), and the page's glue.
+  list(REMOVE_ITEM RF_CORE_SOURCES src/gfx/frame_pacer.cpp src/gfx/gpu_context.cpp src/gfx/renderer.cpp src/gfx/swapchain.cpp)
+  list(APPEND RF_CORE_SOURCES src/gfx/web/renderer_gl.cpp src/platform/web/web_glue.cpp)
+endif()
 
 add_library(raveform_core OBJECT ${RF_CORE_SOURCES} ${RF_GENERATED})
 target_include_directories(raveform_core PUBLIC ${RF_ROOT}/src ${RF_GEN})
@@ -567,7 +600,7 @@ target_sources(raveform_core PRIVATE
 # M4: co-op in the game (the network library; the game hosts or joins from the command line).
 target_link_libraries(raveform_core PUBLIC raveform_net)
 target_sources(raveform_core PRIVATE src/game/play_net.cpp src/game/play_view_coop.cpp src/game/play_coop.cpp src/game/screens_coop.cpp)
-if(NOT ANDROID AND NOT RF_IOS)
+if(NOT ANDROID AND NOT RF_IOS AND NOT RF_WEB)
   # The band without a window: offline renders, the loudness calibration, the unit tests.
   set(RF_HEADLESS_CORE src/core/json_doc.cpp src/core/log.cpp src/core/alloc_counter.cpp)
   # (M5 audio: the fights' sounds, game/pending_sounds.cpp, for their listening sheet: --render fights)
@@ -640,6 +673,24 @@ elseif(RF_IOS)
   # (MoltenVK's entry point: SDL's Vulkan loader finds it in the app's own image; kept by the linker)
   target_link_options(raveform_ios PRIVATE "-Wl,-u,_vkGetInstanceProcAddr")
   target_compile_options(raveform_ios PRIVATE -Wall -Wextra -Werror)
+elseif(RF_WEB)
+  # docs/WEB.md: raveform.js and raveform.wasm, beside the page (web/index.html), its start-up script and the icons, in the build
+  # folder that scripts/serve-web.ps1 serves. One thread (a page served over plain http on the Wi-Fi cannot be cross-origin
+  # isolated, so no shared memory); the memory grows as the game asks; the saves live in the browser's IndexedDB (web/pre.js).
+  add_executable(raveform_web src/platform/main.cpp)
+  set_target_properties(raveform_web PROPERTIES OUTPUT_NAME raveform SUFFIX ".js")
+  target_link_libraries(raveform_web PRIVATE raveform_core SDL3::SDL3-static)
+  target_compile_options(raveform_web PRIVATE -Wall -Wextra -Werror)
+  target_link_options(raveform_web PRIVATE
+    -sENVIRONMENT=web -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=134217728 -sSTACK_SIZE=4194304
+    -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 -lidbfs.js "--pre-js=${RF_ROOT}/web/pre.js")
+  set_property(TARGET raveform_web APPEND PROPERTY LINK_DEPENDS ${RF_ROOT}/web/pre.js)
+  set(RF_WEB_PAGE index.html manifest.webmanifest)
+  foreach(f ${RF_WEB_PAGE})
+    add_custom_command(TARGET raveform_web POST_BUILD
+      COMMAND ${CMAKE_COMMAND} -E copy_if_different ${RF_ROOT}/web/${f} $<TARGET_FILE_DIR:raveform_web>/${f}
+      VERBATIM)
+  endforeach()
 else()
   add_executable(raveform_desktop src/platform/main.cpp)
   set_target_properties(raveform_desktop PROPERTIES OUTPUT_NAME raveform)
@@ -687,12 +738,16 @@ if(ANDROID)
   rf_collect_links(main)
 elseif(RF_IOS)
   rf_collect_links(raveform_ios)
+elseif(RF_WEB)
+  rf_collect_links(raveform_web)
 else()
   rf_collect_links(raveform_desktop)
 endif()
 get_property(_rf_links GLOBAL PROPERTY RF_LINK_TARGETS)
 if(RF_IOS)
   set(RF_LINKED_THIRD_PARTY MOLTENVK)  # (MoltenVK is linked by its path, not a target; libc++ is iOS's own)
+elseif(RF_WEB)
+  set(RF_LINKED_THIRD_PARTY LIBCXX EMSCRIPTEN)  # (Emscripten's runtime and libc++, linked into raveform.js and raveform.wasm)
 else()
   set(RF_LINKED_THIRD_PARTY LIBCXX)  # (the C++ standard library: libc++_shared.so on Android, static on the desktop)
 endif()

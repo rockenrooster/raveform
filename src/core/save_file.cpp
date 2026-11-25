@@ -8,6 +8,9 @@
 #else
 #include <unistd.h>
 #endif
+#if defined(__EMSCRIPTEN__)
+#include <emscripten.h>
+#endif
 
 namespace rf {
 
@@ -54,6 +57,17 @@ bool saveCommit(SaveFile& s, bool ok) {
         std::remove(s.tmp);
         return false;
     }
+#if defined(__EMSCRIPTEN__)
+    // docs/WEB.md: the browser's files live in memory, mounted over the page's IndexedDB (web/pre.js); a save is written through
+    // to it half a second later (one write for a burst of saves).
+    EM_ASM({
+        if (Module.rfSyncTimer) return;
+        Module.rfSyncTimer = setTimeout(function() {
+            Module.rfSyncTimer = 0;
+            FS.syncfs(false, function(err) { if (err) console.warn("RAVEFORM: the saves did not reach IndexedDB", err); });
+        }, 500);
+    });
+#endif
     return true;
 }
 

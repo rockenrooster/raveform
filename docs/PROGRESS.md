@@ -4,6 +4,33 @@ The network engineer's follow-up to M4 (the Moto-hosted error's cause and fix, t
 moving Shoals, remote players predicted on direct links, the tools) is in `docs/PROGRESS_m4_net.md` (merged into main with
 M5 part 4; protocol `0x52460505` holds both). The sound engineer's M5 work is in `docs/PROGRESS_m5_audio.md` (merged 6121b37).
 
+## 2026-11-24, the browser build: the game as a web page the PC serves to iPhones
+
+The owner: "can you port this game to run as a HTML web page on my computer so iPhone users can play the game?" (then "Yes do
+anything you need" to installing Emscripten). docs/WEB.md is the page on it: how it is built and served, what differs, the iPhone
+checklist.
+- **Build**: Emscripten 7.0.1 (`D:\Stuff\DevFolder\emsdk`, installed this day; GLOWTIDE's web port shares it read only).
+  `CMakeLists.txt` takes `EMSCRIPTEN` as `RF_WEB`: `raveform_web` (raveform.js + raveform.wasm, 3.7 MB) beside `web/index.html`,
+  `web/pre.js` and the manifest; the icons come from the iOS one (`scripts\build-web.ps1`). The credits list Emscripten (MIT,
+  NCSA) and read the LLVM licence from Emscripten's libc++.
+- **Graphics**: `src/gfx/web/renderer_gl.cpp` implements `Renderer` on WebGL2 with gfx/renderer.cpp's passes, targets and shaders;
+  `cmake/GlslToEs.cmake` turns each Vulkan shader into GLSL ES 3.00 at build time. The one shader change, `capsule.frag`'s
+  `#ifdef RF_WEB` sRGB encoding for the passes after the tone map, is compiled out of the Vulkan build (its SPIR-V is unchanged).
+- **One thread**: the band bakes the later Tracks a piece a frame (`SampleBank::bakeDeferred`'s `maxUnits`, `Band::update`), the
+  loading screen is the page's own, the main loop is the browser's animation frame (`App::webPass`), the heard clock snaps only past
+  150 ms and slews 3% a frame (the browser's 2048-frame audio blocks made it snap every second or two), and the governor is off
+  (frames run late with the audio between them whatever the GPU; without GPU timers it never stepped back up).
+- **Elsewhere**: saves in IndexedDB (`web/pre.js`; `core/save_file.cpp` writes back after a save); the tier Medium on a touch screen
+  and High on a computer, or SETTINGS'; touch controls at a phone's density and no hover on a touch screen; no CO-OP on the title
+  (no UDP from a page); the page's query string as the game's arguments.
+- **Served** by `scripts\serve-web.ps1` (`scripts/serve_web.mjs`, Node: the firewall already lets Node in, the owner's rule;
+  Python's server timed out from the phones) on the private network and this PC: **http://192.168.137.4:8080/**.
+- **Seen on this PC**: in headless Chrome on the RX 9070 XT (`scripts/web-shot.mjs`): the notice, the title and a bot's run, as a
+  1600 x 720 page and as an iPhone held sideways (2556 x 1179 canvas, touch); frame intervals p50 18.0 ms, p95 18.6 ms, none over
+  25 ms; the one-shots baked in 1.2-1.4 s on the first load. From the 12R over the Wi-Fi the page and the wasm load (200,
+  0.1 s). **Not yet played on an iPhone** (docs/WEB.md's checklist); the desktop build and the test suite pass after the shared
+  changes.
+
 ## 2026-11-23, a co-op client's run began on its own song: no bullets until the host's caught up
 
 The owner: "missing bullets on a client. seems that it goes away only on a fresh launch of the game after being killed. it happened

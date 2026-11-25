@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<!-- docs/WEB.md: the browser build's page. The game draws into #canvas (SDL fills the page with it); the cover shows until its
+     first frame; phones held upright are asked to turn. -->
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="RAVEFORM">
+<meta name="theme-color" content="#000000">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" type="image/png" href="icon-192.png">
+<title>RAVEFORM</title>
+<style>
+  html, body {
+    margin: 0; height: 100%; background: #000; overflow: hidden; overscroll-behavior: none;
+    touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+  canvas { display: block; touch-action: none; outline: none; }
+  .screen {
+    position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 20px; padding: 24px; box-sizing: border-box; background: #000; color: #e8f0ff; text-align: center;
+    font: 600 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; letter-spacing: 0.22em;
+  }
+  #cover { z-index: 2; }
+  #cover h1 {
+    margin: 0; font-size: 36px; letter-spacing: 0.36em; color: #3ff4ff;
+    text-shadow: 0 0 10px #00e5ff, 0 0 28px #00b8ff;
+  }
+  #status { color: #b9c6e8; }
+  #status.error { color: #ffcc33; letter-spacing: 0.12em; max-width: 520px; }
+  .bar { width: 160px; height: 3px; background: #1a2333; overflow: hidden; border-radius: 2px; }
+  .bar::after {
+    content: ""; display: block; width: 40%; height: 100%; background: #ff3fd4; box-shadow: 0 0 8px #ff3fd4;
+    animation: sweep 1.1s ease-in-out infinite alternate;
+  }
+  @keyframes sweep { from { transform: translateX(-10%); } to { transform: translateX(160%); } }
+  #rotate { z-index: 3; display: none; color: #3ff4ff; }
+  #rotate svg { width: 64px; height: 64px; }
+  @media (orientation: portrait) and (pointer: coarse) { #rotate { display: flex; } }
+</style>
+</head>
+<body>
+<canvas id="canvas" tabindex="-1"></canvas>
+<div id="cover" class="screen">
+  <h1>RAVEFORM</h1>
+  <div class="bar" id="bar"></div>
+  <div id="status">LOADING</div>
+</div>
+<div id="rotate" class="screen">
+  <svg viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true">
+    <rect x="22" y="10" width="20" height="36" rx="3"/><path d="M14 52a24 24 0 0 0 36 0"/><path d="M50 52l-1-7M50 52l-7 1"/>
+  </svg>
+  <div>TURN YOUR PHONE SIDEWAYS</div>
+</div>
+<script>
+  (function () {
+    var cover = document.getElementById('cover');
+    var status = document.getElementById('status');
+    var bar = document.getElementById('bar');
+    function fail(text) {
+      bar.style.display = 'none';
+      status.className = 'error';
+      status.textContent = text;
+    }
+
+    // The canvas at about 1200 pixels in its short side at most (a phone's 1080 lines): a phone of density 3 keeps its own
+    // pixels, a tablet or a big monitor draws fewer. SDL reads the pixel ratio from here, on start and on every resize.
+    try {
+      var own = Object.getOwnPropertyDescriptor(window, 'devicePixelRatio') ||
+                Object.getOwnPropertyDescriptor(Object.getPrototypeOf(window), 'devicePixelRatio');
+      if (own && own.get) {
+        Object.defineProperty(window, 'devicePixelRatio', {
+          configurable: true,
+          get: function () {
+            var real = own.get.call(window) || 1;
+            var shortSide = Math.min(window.innerWidth, window.innerHeight) || 1;
+            return Math.max(1, Math.min(real, 1200 / shortSide));
+          }
+        });
+      }
+    } catch (e) { /* the browser's own ratio, then */ }
+
+    // Music is the game: on an iPhone, play it even with the ring switch on silent.
+    try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) {}
+
+    // A browser lets sound start only from a tap or a key: the first one (and any after the page was away) resumes it. The first
+    // also asks for the whole screen, where the browser allows it (Android, iPad; an iPhone plays full screen from the home screen).
+    var askedFullscreen = false;
+    function wake() {
+      var sdl = window.Module && Module.SDL3;
+      var ctx = sdl && sdl.audioContext;
+      if (ctx && ctx.state !== 'running') ctx.resume();
+      if (!askedFullscreen) {
+        askedFullscreen = true;
+        var el = document.documentElement;
+        try {
+          var p = el.requestFullscreen ? el.requestFullscreen({ navigationUI: 'hide' }) : null;
+          if (p && p.then) p.then(function () {
+            if (screen.orientation && screen.orientation.lock) screen.orientation.lock('landscape').catch(function () {});
+          }).catch(function () {});
+        } catch (e) {}
+      }
+    }
+    ['touchend', 'pointerup', 'keydown'].forEach(function (type) {
+      document.addEventListener(type, wake, { capture: true, passive: true });
+    });
+
+    var probe = document.createElement('canvas');
+    if (!probe.getContext('webgl2')) {
+      fail('THIS BROWSER CANNOT RUN RAVEFORM: IT HAS NO WEBGL 2. TRY SAFARI OR CHROME, UPDATED.');
+      return;
+    }
+
+    window.Module = {
+      canvas: document.getElementById('canvas'),
+      print: function (text) { console.log(text); },
+      printErr: function (text) { console.warn(text); },
+      rfShown: function () { cover.style.display = 'none'; },
+      rfFailed: function () { fail('RAVEFORM COULD NOT START ON THIS BROWSER.'); },
+      onAbort: function () { cover.style.display = ''; fail('RAVEFORM STOPPED. RELOAD THE PAGE TO PLAY AGAIN.'); }
+    };
+    var script = document.createElement('script');
+    script.src = 'raveform.js';
+    script.async = true;
+    script.onerror = function () { fail('COULD NOT LOAD THE GAME FROM THE COMPUTER.'); };
+    document.body.appendChild(script);
+  })();
+</script>
+</body>
+</html>

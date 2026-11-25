@@ -39,6 +39,7 @@ private:
 
     bool init();
     void shutdown();
+    void webPass();  // docs/WEB.md: one pass of the loop, from the browser's animation frame (the browser build only)
     void handleEvent(const SDL_Event& e);
     // Android lifecycle arrives inside the event pump, which then blocks while paused, so it is
     // handled in an event watch on the SDL thread (TECH_SPEC 3.1).
