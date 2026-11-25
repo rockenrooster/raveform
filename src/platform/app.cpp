@@ -136,8 +136,8 @@ bool App::init() {
 #endif
 
     SDL_InitFlags flags = SDL_INIT_VIDEO | SDL_INIT_EVENTS;
-#if !defined(__ANDROID__)
-    flags |= SDL_INIT_AUDIO;  // Android audio goes through Oboe only
+#if !defined(__ANDROID__) && !RF_WEB
+    flags |= SDL_INIT_AUDIO;  // Android audio goes through Oboe only (the browser's through audio/audio_device_web.cpp)
 #endif
     if (!SDL_Init(flags)) {
         RF_ERR("SDL_Init: %s", SDL_GetError());

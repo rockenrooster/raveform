@@ -68,8 +68,9 @@
       status.textContent = text;
     }
 
-    // The canvas at about 1200 pixels in its short side at most (a phone's 1080 lines): a phone of density 3 keeps its own
-    // pixels, a tablet or a big monitor draws fewer. SDL reads the pixel ratio from here, on start and on every resize.
+    // The canvas at about 1000 pixels in its short side at most (a phone's 1080 lines, a little under: in a browser the GPU
+    // shares the page's one thread's frame): a phone of density 3 draws 2.5, a tablet or a big monitor fewer. SDL reads the pixel
+    // ratio from here, on start and on every resize.
     try {
       var own = Object.getOwnPropertyDescriptor(window, 'devicePixelRatio') ||
                 Object.getOwnPropertyDescriptor(Object.getPrototypeOf(window), 'devicePixelRatio');
@@ -79,7 +80,7 @@
           get: function () {
             var real = own.get.call(window) || 1;
             var shortSide = Math.min(window.innerWidth, window.innerHeight) || 1;
-            return Math.max(1, Math.min(real, 1200 / shortSide));
+            return Math.max(1, Math.min(real, 1000 / shortSide));
           }
         });
       }
@@ -92,9 +93,9 @@
     // also asks for the whole screen, where the browser allows it (Android, iPad; an iPhone plays full screen from the home screen).
     var askedFullscreen = false;
     function wake() {
-      var sdl = window.Module && Module.SDL3;
-      var ctx = sdl && sdl.audioContext;
-      if (ctx && ctx.state !== 'running') ctx.resume();
+      var audio = window.Module && Module.rfAudio;  // (the game's Web Audio queue: src/audio/audio_device_web.cpp)
+      var ctx = audio && audio.ctx;
+      if (ctx && ctx.state !== 'running') ctx.resume().catch(function () {});
       if (!askedFullscreen) {
         askedFullscreen = true;
         var el = document.documentElement;
@@ -121,6 +122,7 @@
       print: function (text) { console.log(text); },
       printErr: function (text) { console.warn(text); },
       rfShown: function () { cover.style.display = 'none'; },
+      rfProgress: function (share) { status.textContent = 'LOADING SOUND ' + Math.round(share * 100) + '%'; },
       rfFailed: function () { fail('RAVEFORM COULD NOT START ON THIS BROWSER.'); },
       onAbort: function () { cover.style.display = ''; fail('RAVEFORM STOPPED. RELOAD THE PAGE TO PLAY AGAIN.'); }
     };

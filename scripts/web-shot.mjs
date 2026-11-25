@@ -2,6 +2,7 @@
 // throwaway profile. It prints the game's console, takes pictures and taps, so the build can be checked without a window.
 //   node scripts/web-shot.mjs --url "http://localhost:8080/?silent" --out captures/web [--phone] [--size 1600x720] <steps...>
 // --phone: an iPhone held sideways (852 x 393 CSS pixels at density 3, touch, coarse pointer); else a desktop page of --size.
+// --cpu N: the page's CPU slowed N times (Chrome's throttling: a phone's main thread, roughly).
 // Steps, in order: wait:<ms>  shot:<name> (<out>/<name>.png)  tap:<x>,<y> (fractions of the page)  drag:<x0>,<y0>,<x1>,<y1>,<ms>
 //                  hold:<x>,<y>,<ms> (a finger down that long)  key:<key> (Enter, Escape, ArrowUp, w ...)  eval:<javascript>
 import { spawn } from 'node:child_process';
@@ -17,6 +18,7 @@ for (let i = 0; i < args.length; ++i) {
   else if (a === '--out') opt.out = args[++i];
   else if (a === '--size') opt.size = args[++i];
   else if (a === '--phone') opt.phone = true;
+  else if (a === '--cpu') opt.cpu = Number(args[++i]);  // CPU slowed this many times (a phone's main thread, roughly)
   else opt.steps.push(a);
 }
 const browsers = [
@@ -77,6 +79,7 @@ const view = opt.phone
   : { width: w, height: h, deviceScaleFactor: 1, mobile: false };
 await send('Emulation.setDeviceMetricsOverride', view);
 if (opt.phone) await send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+if (opt.cpu > 1) await send('Emulation.setCPUThrottlingRate', { rate: opt.cpu });
 await send('Page.navigate', { url: opt.url });
 
 const at = (fx, fy) => ({ x: Number(fx) * view.width, y: Number(fy) * view.height });

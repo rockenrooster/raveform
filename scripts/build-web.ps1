@@ -11,14 +11,23 @@ param(
 
 $emscripten = Join-Path $Emsdk 'upstream\emscripten'
 if (-not (Test-Path (Join-Path $emscripten 'emcc.py'))) { throw "No Emscripten SDK at $Emsdk (docs/WEB.md: emsdk install and activate)" }
-# The SDK's environment for this process only (its own Python, Node and LLVM).
-& (Join-Path $Emsdk 'emsdk_env.ps1') *> $null
-if (-not $env:EMSDK) { throw "emsdk_env.ps1 did not set up the environment" }
 
 $buildType = @{ release = 'Release'; debug = 'Debug' }[$Config]
 $dir = Join-Path $RF_ROOT "build\web-$Config"
 if ($Clean -and (Test-Path $dir)) { Remove-Item -Recurse -Force $dir }
+New-Item -ItemType Directory -Force $dir | Out-Null
 $ninja = (Get-Command ninja -ErrorAction Stop).Source
+
+# The sound bank, baked here by the desktop tool and served beside the page (web/pre.js), so no phone bakes it (first, before the
+# SDK's environment puts its own clang on the PATH).
+. "$PSScriptRoot\audio-common.ps1"
+$headless = Build-RfHeadless
+& $headless --bake-cache (Join-Path $dir 'baked_audio.bin') | Out-Host
+if ($LASTEXITCODE -ne 0) { throw "baking the sound bank failed ($LASTEXITCODE)" }
+
+# The SDK's environment for this process only (its own Python, Node and LLVM).
+& (Join-Path $Emsdk 'emsdk_env.ps1') *> $null
+if (-not $env:EMSDK) { throw "emsdk_env.ps1 did not set up the environment" }
 
 if (-not (Test-Path (Join-Path $dir 'build.ninja'))) {
     & $RF_CMAKE -S $RF_ROOT -B $dir -G Ninja "-DCMAKE_BUILD_TYPE=$buildType" "-DCMAKE_MAKE_PROGRAM=$ninja" `

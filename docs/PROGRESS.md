@@ -4,6 +4,25 @@ The network engineer's follow-up to M4 (the Moto-hosted error's cause and fix, t
 moving Shoals, remote players predicted on direct links, the tools) is in `docs/PROGRESS_m4_net.md` (merged into main with
 M5 part 4; protocol `0x52460505` holds both). The sound engineer's M5 work is in `docs/PROGRESS_m5_audio.md` (merged 6121b37).
 
+## 2026-11-24, the browser build on phones: the stalls and the gaps in the sound
+
+The owner, on the first browser build: "It doesn't run very well and it's very glitchy sounding on mobile browsers like iPhone and
+Android" (Safari and Chrome). Measured in headless Chrome as an iPhone held sideways with the CPU slowed four times
+(`node scripts\web-shot.mjs --phone --cpu 4`, `?scenario=bench_play`; the 12R had the owner's Claude app in front, so it was not
+used): frame p50 18 ms, but 19 frames in 20 s over 50 ms, the slowest 1.25 s, from the band baking the later Tracks' risers a piece
+a frame on the page's one thread; SDL's ScriptProcessor, fed from that thread every 43 ms, gapped at each.
+- **The bank is baked on the PC** (`raveform_headless --bake-cache`, 2.6 s; `scripts\build-web.ps1`) and the page brings it
+  (`baked_audio.bin`, 73 MB, fetched before `main` with "LOADING SOUND n%", `web/pre.js`); Band::init reads it from
+  `/assets` and lets it go. (Baking everything in the browser instead took 15.4 s in the same test.) `SampleBank::cacheKey` is the
+  key both use.
+- **The audio is queued ahead** (`src/audio/audio_device_web.cpp`, in place of SDL's device): 1024-frame blocks rendered at the start
+  of each frame and queued in Web Audio about 100 ms ahead of the speaker (300 ms at most after a gap), with exact timestamps from
+  the context's clock (getOutputTimestamp); silent by the wall clock until the first tap.
+- **Lighter**: the canvas at 1000 pixels in its short side at most (was 1200), WebAssembly SIMD.
+- **After**, the same benchmark: no frame over 50 ms (the slowest 37 ms), p99 22 ms, 5 missed of 1100, no gap in the queue, the
+  heard clock from timestamps (latency 155 ms in all); a run started by taps in the phone emulation. **Not yet tried on a real
+  iPhone or Android phone**; the desktop build and the test suite pass.
+
 ## 2026-11-24, the browser build: the game as a web page the PC serves to iPhones
 
 The owner: "can you port this game to run as a HTML web page on my computer so iPhone users can play the game?" (then "Yes do

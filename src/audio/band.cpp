@@ -124,14 +124,28 @@ bool Band::init(const AudioArgs& args, const BandDefaults& defaults, AudioDevice
     {
         char cache[512];
         prefPath(cache, sizeof cache, "baked_audio.bin");
-        const u64 key = music_->hash ^ (static_cast<u64>(rate_) * 0x9E3779B97F4A7C15ull);
-        if (!bank_->loadCache(cache, key)) {
+        const u64 key = SampleBank::cacheKey(music_->hash, rate_);
+        bool loaded = false;
+#if RF_WEB
+        // docs/WEB.md: the page brings the bank, baked on the PC (raveform_headless --bake-cache, web/pre.js): no bake on the
+        // phone at all. Its memory is let go once read.
+        loaded = bank_->loadCache("/assets/baked_audio.bin", key);
+        std::remove("/assets/baked_audio.bin");
+        if (loaded) RF_LOG("audio: the baked one-shots came with the page");
+#endif
+        if (!loaded && !bank_->loadCache(cache, key)) {
             // M5 (start-up, PLAN: cold start to playing within 5 s): the drum kits and risers of the Tracks the run does not
             // start in are baked on a worker while it plays (the first Build is half a minute in, the next Track minutes
             // away), then cached.
             i32 first = args.track[0] ? music_->trackIndex(args.track) : -1;
             if (first < 0) first = bench && !game_ && defaults.benchTrack > 0 ? static_cast<i32>(defaults.benchTrack) - 1 : 0;
             const u32 firstTrack = static_cast<u32>(first < static_cast<i32>(music_->trackCount) ? first : 0);
+#if RF_WEB
+            // docs/WEB.md: in a browser everything is baked at once, behind the page's loading screen, and cached (IndexedDB): its one
+            // thread cannot bake behind the game (a riser a frame stalled a phone for up to a second, and its sound with it).
+            if (!bank_->bake(*music_, rate_, false, firstTrack)) return false;
+            if (!bank_->saveCache(cache, key)) RF_WARN("audio: could not cache the baked one-shots (%s)", cache);
+#else
             if (defaults.waiting) {
                 // 2026-11-16: on a worker, the app drawing its loading screen meanwhile (BandDefaults::waiting).
                 std::atomic<bool> baked{false};
@@ -153,9 +167,6 @@ bool Band::init(const AudioArgs& args, const BandDefaults& defaults, AudioDevice
             }
             std::snprintf(cachePath_, sizeof cachePath_, "%s", cache);
             cacheKey_ = key;
-#if RF_WEB
-            bakeSteps_ = true;  // docs/WEB.md: one thread; update() bakes them a piece a frame
-#else
             bakeThread_ = std::thread([this] {
                 bank_->bakeDeferred(*music_, rate_);
                 if (!bank_->complete() || !bank_->saveCache(cachePath_, cacheKey_))
@@ -470,16 +481,6 @@ void Band::computeShots(i64 nowNs, i64 displayLeadNs) {
 
 void Band::update(i64 displayLeadNs) {
     if (!active_) return;
-#if RF_WEB
-    if (bakeSteps_) {
-        // docs/WEB.md: the later Tracks' kits and risers, one a frame (a Track change is minutes away), then cached.
-        bank_->bakeDeferred(*music_, rate_, 1);
-        if (bank_->complete()) {
-            bakeSteps_ = false;
-            if (!bank_->saveCache(cachePath_, cacheKey_)) RF_WARN("audio: could not cache the baked one-shots (%s)", cachePath_);
-        }
-    }
-#endif
     const i64 t0 = audioNowNs();
     // The route: after every (re)open, ask what the stream plays on (Bluetooth adds unreported delay).
     const u32 gen = device_ ? device_->generation() : 0;

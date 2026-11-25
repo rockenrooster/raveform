@@ -1372,14 +1372,12 @@ bool SampleBank::bake(const MusicData& music, u32 sampleRate, bool deferRisers, 
     return true;
 }
 
-bool SampleBank::bakeDeferred(const MusicData& music, u32 sampleRate, u32 maxUnits) {
+bool SampleBank::bakeDeferred(const MusicData& music, u32 sampleRate) {
     const auto t0 = std::chrono::steady_clock::now();
     bool ok = true;
-    u32 units = 0;  // (docs/WEB.md: one thread in a browser, so a few at a time between frames, each call going on where the last stopped)
     // M5: the later Tracks' drum kits first (a Track change is minutes away, a --track run plays at once), then the risers.
     for (u32 t = 0; t < music.trackCount; ++t) {
         if (kitReady_[t].load(std::memory_order_acquire)) continue;
-        if (units++ >= maxUnits) return ok;
         for (u32 v = 0; v < music.variantCount; ++v) {
             const SoundParams& p = music.sound[t][v];
             const DrumKit& kit = kits_[t][v];
@@ -1408,7 +1406,6 @@ bool SampleBank::bakeDeferred(const MusicData& music, u32 sampleRate, u32 maxUni
     }
     for (u32 i = 0; i < riserCount_; ++i) {
         if (riserReady_[i].load(std::memory_order_acquire)) continue;
-        if (units++ >= maxUnits) return ok;
         const RiserRef& rr = risers_[i];
         u32 n = 0;
         float* data = makeRiser(rr.bars * 240.0 / music.tracks[rr.track].bpm, sampleRate, n);

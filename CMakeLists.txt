@@ -31,8 +31,11 @@ else()
 endif()
 
 # The browser build (docs/WEB.md): Emscripten (scripts/build-web.ps1), WebGL2 instead of Vulkan, one thread; served by the PC.
+# WebAssembly SIMD (Safari 16.4+, Chrome 91+) lets the compiler vectorise the band's DSP and the simulation's loops, as NEON does
+# on a phone.
 if(EMSCRIPTEN)
   set(RF_WEB ON)
+  add_compile_options(-msimd128)
 else()
   set(RF_WEB OFF)
 endif()
@@ -527,8 +530,10 @@ if(RF_IOS)
 endif()
 if(RF_WEB)
   # docs/WEB.md: the WebGL2 renderer in place of the Vulkan one (the same Renderer interface), and the page's glue.
-  list(REMOVE_ITEM RF_CORE_SOURCES src/gfx/frame_pacer.cpp src/gfx/gpu_context.cpp src/gfx/renderer.cpp src/gfx/swapchain.cpp)
-  list(APPEND RF_CORE_SOURCES src/gfx/web/renderer_gl.cpp src/platform/web/web_glue.cpp)
+  # The audio output: Web Audio blocks queued ahead (src/audio/audio_device_web.cpp), not SDL's ScriptProcessor.
+  list(REMOVE_ITEM RF_CORE_SOURCES src/gfx/frame_pacer.cpp src/gfx/gpu_context.cpp src/gfx/renderer.cpp src/gfx/swapchain.cpp
+       src/audio/audio_device_sdl.cpp)
+  list(APPEND RF_CORE_SOURCES src/gfx/web/renderer_gl.cpp src/platform/web/web_glue.cpp src/audio/audio_device_web.cpp)
 endif()
 
 add_library(raveform_core OBJECT ${RF_CORE_SOURCES} ${RF_GENERATED})

@@ -15,6 +15,7 @@
 //                                                            its Track's key over two bars or more of that Track, with x.txt)
 //   raveform_headless --render kick-pulse                   (M5 audio: Kick Pulse's tom against a full Drop, band by band)
 //   raveform_headless --calibrate [--write src/audio/loudness_calibration.json] [--check]
+//   raveform_headless --bake-cache <file>   (docs/WEB.md: the browser build's baked one-shots)
 //
 // Exit codes: 0 ok, 1 failure, 2 bad arguments, 3 calibration out of date (--check).
 
@@ -56,6 +57,7 @@ struct Options {
     const char* write = nullptr;
     const char* dumpSamples = nullptr;
     const char* dumpReverb = nullptr;
+    const char* bakeCache = nullptr;  // docs/WEB.md: the browser build's baked one-shots, served beside its page
     const char* seedTarget = nullptr;  // --seed-search kick --target "sub,bass,lowmid,mid,himid,high"
     bool calibrate = false;
     bool check = false;
@@ -2173,6 +2175,7 @@ int main(int argc, char** argv) {
         else if (eq(a, "--write")) ok = take(opt.write);
         else if (eq(a, "--dump-samples")) ok = take(opt.dumpSamples);
         else if (eq(a, "--dump-reverb")) ok = take(opt.dumpReverb);
+        else if (eq(a, "--bake-cache")) ok = take(opt.bakeCache);
         else if (eq(a, "--seed-search")) {
             const char* what = nullptr;
             ok = take(what) && eq(what, "kick");
@@ -2207,6 +2210,13 @@ int main(int argc, char** argv) {
     if (!music->load()) return 1;
     SampleBank* bank = new SampleBank;
     if (!bank->bake(*music, kRate)) return 1;
+    if (opt.bakeCache) {
+        // docs/WEB.md: a phone's browser would bake for many seconds on its one thread; the PC bakes once and the page brings the
+        // file (the cache's format is the same in the browser: fixed-size fields, little-endian).
+        if (!bank->saveCache(opt.bakeCache, SampleBank::cacheKey(music->hash, kRate))) return 1;
+        std::printf("baked one-shots (%u, %.1f MB) cached in %s\n", bank->count(), static_cast<double>(bank->bytes()) / 1048576.0, opt.bakeCache);
+        return 0;
+    }
     int code = 0;
     if (opt.seedTarget) {
         // The kick's click is a short burst of filtered noise: its spectrum depends on the draw. Find the
