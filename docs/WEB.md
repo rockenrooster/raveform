@@ -4,7 +4,8 @@ The owner, 2026-11-24: "can you port this game to run as a HTML web page on my c
 page is how the browser build is made and served, how it differs from the apps, and what has not been verified yet.
 
 **Status: built, and played in headless Chrome on this PC (desktop size and an iPhone's, touch emulated), co-op too (two pages); the page reached from a
-phone over the Wi-Fi; not yet played on an iPhone.** The checklist at the end is what to look at on one.
+phone over the Wi-Fi; published 2026-11-25 at https://raveform-game.netlify.app (co-op checked there with two pages); not yet
+played on an iPhone.** The checklist at the end is what to look at on one.
 
 ## Play it
 
@@ -16,8 +17,8 @@ scripts\serve-web.ps1            # serves it (and the co-op room server) on port
 A phone on the same network as the PC opens `http://<the PC's address>:8080/` in Safari or Chrome: on 2026-11-24 the phones' Wi-Fi
 is `192.168.137.x` and the PC is **http://192.168.137.4:8080/**. On an iPhone, **Share, Add to Home Screen** makes it an app of its
 own: full screen, without Safari's bars (Safari cannot put a page in full screen on an iPhone). Turn the phone sideways; the first
-tap starts the sound. A phone on another network (mobile data, a friend's house) cannot reach the PC: the site on Netlify ("On
-Netlify", below) is for that.
+tap starts the sound. A phone on another network (mobile data, a friend's house) cannot reach the PC: the site on Netlify,
+**https://raveform-game.netlify.app** ("On Netlify", below), is for that.
 
 The server (`scripts/serve_web.mjs`) runs on **Node**, because this PC's firewall already lets Node accept connections (the
 owner's own rule, "Node.js JavaScript Runtime"); nothing in the firewall was changed. Python's server was tried first and the
@@ -121,12 +122,17 @@ speak UDP, a page WebRTC.
 The site is `build\web-release\site\` as `scripts\build-web.ps1` leaves it (the page, the game, the icons, `_headers`, and the
 sound bank as `bank.json` and parts under 8 MB, named by the bank's hash so a browser keeps them for good), and the room server's
 function, `web\netlify\functions\coop.mjs` (its one dependency, `@netlify/blobs`, from `web\package.json`: `npm install` in `web\`
-first). The Netlify CLI deploys both without a build on Netlify's side, from `web\`:
+first). The Netlify CLI deploys both from `web\`, with `--no-build` (without it the CLI runs a build of its own first):
 
 ```powershell
-npx netlify-cli@27.20.1 deploy --dir ..\build\web-release\site --functions netlify\functions          # a draft: its own URL, free
-npx netlify-cli@27.20.1 deploy --dir ..\build\web-release\site --functions netlify\functions --prod   # the site itself
+npx netlify-cli@27.20.1 deploy --no-build --dir ..\build\web-release\site --functions netlify\functions          # a draft: its own URL, free
+npx netlify-cli@27.20.1 deploy --no-build --dir ..\build\web-release\site --functions netlify\functions --prod   # the site itself
 ```
+
+The site is **raveform-game** (https://raveform-game.netlify.app; "raveform" was taken) on the owner's free account, which also
+holds glowtide and another site: the credits are shared. The CLI on this PC is logged in to that account, and `web\` is linked to
+the site (`web\.netlify\state.json`, not in git). Published once, 2026-11-25 (3fa6e67's build): a draft first, where two headless
+Chromes played co-op through the site's room server (rtt 31 ms, loss 0, census 18/0), then the one production deploy.
 
 The free plan (2026-11): 300 credits a month for the whole account; **a production deploy costs 15**, a draft or a failed one
 nothing; bandwidth 20 credits a GB; 2 credits per 10,000 requests; functions 10 a GB-hour. A new player downloads about 42 MB (the
@@ -135,7 +141,7 @@ nothing). **When the credits run out, every site of the account is paused** unti
 
 ## Not verified (the first iPhone)
 
-1. **It loads and starts**: "LOADING SOUND" counts to 100% (73 MB on the first visit; the browser revalidates it after), then the
+1. **It loads and starts**: "LOADING SOUND" counts to 100% (36 MB on the first visit; the browser keeps it after), then the
    title. Safari's console (a Mac's Safari, Develop menu, the iPhone) shows `renderer: WebGL2 on ...`, the HDR format and
    `audio: the baked one-shots came with the page`.
 2. **Sound** starts on the first tap and has no gaps (`audio: the queue ran dry` in the console says when it had one, and the lead

@@ -4,6 +4,14 @@ The network engineer's follow-up to M4 (the Moto-hosted error's cause and fix, t
 moving Shoals, remote players predicted on direct links, the tools) is in `docs/PROGRESS_m4_net.md` (merged into main with
 M5 part 4; protocol `0x52460505` holds both). The sound engineer's M5 work is in `docs/PROGRESS_m5_audio.md` (merged 6121b37).
 
+## 2026-11-25, the site published: https://raveform-game.netlify.app
+
+The owner said "Install and publish". The Netlify CLI on this PC was already logged in to the owner's free account; the site is
+raveform-game ("raveform" was taken). A draft deploy first (free): its room server hosted, beat, listed and closed a room, the
+bank's parts came with `immutable`, and two headless Chromes played co-op through it (room MAD3: rtt 31 ms, loss 0, census 18/0,
+no errors). Then the one production deploy (15 credits) of the same files; the live site's files and room server answer.
+docs/WEB.md "On Netlify" has the commands (`--no-build`: the CLI builds first without it).
+
 ## 2026-11-25, co-op in the browser, and the site ready for Netlify
 
 The owner: "I have a free tier netlify account. Can you publish it for me? Make sure the co-op works with whoever is playing the
