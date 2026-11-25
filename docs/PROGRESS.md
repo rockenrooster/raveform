@@ -22,6 +22,13 @@ a frame on the page's one thread; SDL's ScriptProcessor, fed from that thread ev
 - **After**, the same benchmark: no frame over 50 ms (the slowest 37 ms), p99 22 ms, 5 missed of 1100, no gap in the queue, the
   heard clock from timestamps (latency 155 ms in all); a run started by taps in the phone emulation. **Not yet tried on a real
   iPhone or Android phone**; the desktop build and the test suite pass.
+- **Then "It gets stuck at loading sound at 100%"** (the owner, on a phone that had played the first builds). Most likely: those
+  builds saved the 73 MB bank in IndexedDB beside the saves, and the page read all of it back before the game could start (slow on
+  a phone, and the memory twice over), or the database did not answer at all; no phone was free to look (the 12R had GLOWTIDE in
+  front). Now `web/pre.js` deletes that entry before loading the saves, without reading it, the game never stores the bank there
+  again, the saves get 8 s before the game starts without them, and the start-up screen says which step it is on and prints any
+  error. Seen in headless Chrome as a phone (CPU slowed 4x) with a 73 MB entry planted in IndexedDB: after a reload the entry is
+  gone, a small file beside it kept, the game on screen within 2.5 s.
 
 ## 2026-11-24, the browser build: the game as a web page the PC serves to iPhones
 

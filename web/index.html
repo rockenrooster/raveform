@@ -33,6 +33,10 @@
   }
   #status { color: #b9c6e8; }
   #status.error { color: #ffcc33; letter-spacing: 0.12em; max-width: 520px; }
+  #log {
+    max-width: 90vw; max-height: 30vh; overflow: hidden; color: #ff9db8; text-align: left; white-space: pre-wrap;
+    font: 500 11px/1.35 ui-monospace, Menlo, Consolas, monospace; letter-spacing: 0;
+  }
   .bar { width: 160px; height: 3px; background: #1a2333; overflow: hidden; border-radius: 2px; }
   .bar::after {
     content: ""; display: block; width: 40%; height: 100%; background: #ff3fd4; box-shadow: 0 0 8px #ff3fd4;
@@ -50,6 +54,7 @@
   <h1>RAVEFORM</h1>
   <div class="bar" id="bar"></div>
   <div id="status">LOADING</div>
+  <div id="log"></div>
 </div>
 <div id="rotate" class="screen">
   <svg viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true">
@@ -62,11 +67,22 @@
     var cover = document.getElementById('cover');
     var status = document.getElementById('status');
     var bar = document.getElementById('bar');
+    var log = document.getElementById('log');
     function fail(text) {
       bar.style.display = 'none';
       status.className = 'error';
       status.textContent = text;
     }
+    // Anything that goes wrong before the first frame is written under the status, so a phone without developer tools can show
+    // it (a picture of the screen is enough to tell what happened).
+    var problems = [];
+    function problem(text) {
+      problems.push(String(text).slice(0, 300));
+      if (problems.length > 8) problems.shift();
+      log.textContent = problems.join('\n');
+    }
+    window.addEventListener('error', function (e) { problem(e.message || e.error || 'error'); });
+    window.addEventListener('unhandledrejection', function (e) { problem('unhandled: ' + (e.reason && e.reason.message || e.reason)); });
 
     // The canvas at about 1000 pixels in its short side at most (a phone's 1080 lines, a little under: in a browser the GPU
     // shares the page's one thread's frame): a phone of density 3 draws 2.5, a tablet or a big monitor fewer. SDL reads the pixel
@@ -111,6 +127,7 @@
       document.addEventListener(type, wake, { capture: true, passive: true });
     });
 
+    var stages = {};
     var probe = document.createElement('canvas');
     if (!probe.getContext('webgl2')) {
       fail('THIS BROWSER CANNOT RUN RAVEFORM: IT HAS NO WEBGL 2. TRY SAFARI OR CHROME, UPDATED.');
@@ -119,12 +136,20 @@
 
     window.Module = {
       canvas: document.getElementById('canvas'),
-      print: function (text) { console.log(text); },
-      printErr: function (text) { console.warn(text); },
+      print: function (text) {
+        console.log(text);
+        if (/\[error\]|\[warn\]/.test(text)) problem(text);
+      },
+      printErr: function (text) { console.warn(text); problem(text); },
       rfShown: function () { cover.style.display = 'none'; },
       rfProgress: function (share) { status.textContent = 'LOADING SOUND ' + Math.round(share * 100) + '%'; },
+      rfStage: function (what) {  // (web/pre.js: 'sound' and 'saves', each once it is there)
+        stages[what] = true;
+        if (stages.sound) status.textContent = stages.saves ? 'STARTING' : 'LOADING SAVES';
+      },
+      onRuntimeInitialized: function () { status.textContent = 'STARTING'; },
       rfFailed: function () { fail('RAVEFORM COULD NOT START ON THIS BROWSER.'); },
-      onAbort: function () { cover.style.display = ''; fail('RAVEFORM STOPPED. RELOAD THE PAGE TO PLAY AGAIN.'); }
+      onAbort: function (what) { cover.style.display = ''; problem(what); fail('RAVEFORM STOPPED. RELOAD THE PAGE TO PLAY AGAIN.'); }
     };
     var script = document.createElement('script');
     script.src = 'raveform.js';

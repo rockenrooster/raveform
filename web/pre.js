@@ -3,14 +3,50 @@ Module.preRun = Module.preRun || [];
 
 // The game's files (SDL_GetPrefPath: the settings and the high scores under /libsdl/raveform/raveform/) live in memory over the
 // page's IndexedDB: read from it before main() runs, written back after each save (src/core/save_file.cpp).
+// - The first browser builds also kept the baked sound bank there (73 MB): every visit then read it back before the game could
+//   start, slowly on a phone (the owner: "stuck at loading sound at 100%"). The page brings the bank now (below), so that entry
+//   is deleted from the database first, without reading it (IDBFS's own database: named after the mount, store FILE_DATA, keyed
+//   by path; a database that is not there yet is not created here).
+// - A database that does not answer (some Safari versions, private windows) does not hold the game up: after 8 s it starts
+//   without the saves.
 Module.preRun.push(function () {
+  var waiting = true;
+  addRunDependency('raveform-saves');
+  function done(why) {
+    if (!waiting) return;
+    waiting = false;
+    if (why) console.warn('RAVEFORM: playing without the saves (' + why + ')');
+    if (typeof Module.rfStage == 'function') Module.rfStage('saves');
+    removeRunDependency('raveform-saves');
+  }
+  setTimeout(function () { done('IndexedDB did not answer in 8 s'); }, 8000);
   FS.mkdir('/libsdl');
   FS.mount(IDBFS, {}, '/libsdl');
-  addRunDependency('raveform-saves');
-  FS.syncfs(true, function (err) {
-    if (err) console.warn('RAVEFORM: the saves could not be read from IndexedDB', err);
-    removeRunDependency('raveform-saves');
-  });
+  function load() {
+    FS.syncfs(true, function (err) { done(err ? 'IndexedDB: ' + err : null); });
+  }
+  if (typeof indexedDB == 'undefined') { done('no IndexedDB'); return; }
+  var open;
+  try {
+    open = indexedDB.open('/libsdl', 21);  // (IDBFS.DB_VERSION)
+  } catch (e) {
+    load();
+    return;
+  }
+  open.onupgradeneeded = function (e) { e.target.transaction.abort(); };  // (not there yet: nothing to delete, nothing created)
+  open.onerror = function (e) { e.preventDefault(); load(); };
+  open.onblocked = load;
+  open.onsuccess = function () {
+    var db = open.result;
+    try {
+      var tx = db.transaction(['FILE_DATA'], 'readwrite');
+      tx.objectStore('FILE_DATA').delete('/libsdl/raveform/raveform/baked_audio.bin');
+      tx.oncomplete = tx.onerror = tx.onabort = function () { db.close(); load(); };
+    } catch (e) {
+      db.close();
+      load();
+    }
+  };
 });
 
 // The sound bank, baked on the PC (scripts/build-web.ps1: raveform_headless --bake-cache), so a phone never bakes it (many seconds
@@ -53,6 +89,7 @@ Module.preRun.push(function () {
   }).catch(function (err) {
     console.warn('RAVEFORM: no sound bank from the page (' + err.message + '); the game bakes it');
   }).then(function () {
+    if (typeof Module.rfStage == 'function') Module.rfStage('sound');
     removeRunDependency('raveform-bank');
   });
 });

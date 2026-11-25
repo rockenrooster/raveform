@@ -128,7 +128,8 @@ bool Band::init(const AudioArgs& args, const BandDefaults& defaults, AudioDevice
         bool loaded = false;
 #if RF_WEB
         // docs/WEB.md: the page brings the bank, baked on the PC (raveform_headless --bake-cache, web/pre.js): no bake on the
-        // phone at all. Its memory is let go once read.
+        // phone at all. Its memory is let go once read. It is never kept in the browser's storage (IndexedDB, under the pref
+        // path): 73 MB read back there on every visit held the start up (and web/pre.js deletes what the first builds left).
         loaded = bank_->loadCache("/assets/baked_audio.bin", key);
         std::remove("/assets/baked_audio.bin");
         if (loaded) RF_LOG("audio: the baked one-shots came with the page");
@@ -141,10 +142,11 @@ bool Band::init(const AudioArgs& args, const BandDefaults& defaults, AudioDevice
             if (first < 0) first = bench && !game_ && defaults.benchTrack > 0 ? static_cast<i32>(defaults.benchTrack) - 1 : 0;
             const u32 firstTrack = static_cast<u32>(first < static_cast<i32>(music_->trackCount) ? first : 0);
 #if RF_WEB
-            // docs/WEB.md: in a browser everything is baked at once, behind the page's loading screen, and cached (IndexedDB): its one
-            // thread cannot bake behind the game (a riser a frame stalled a phone for up to a second, and its sound with it).
+            // docs/WEB.md: without the page's bank everything is baked at once, behind the page's loading screen (its one thread
+            // cannot bake behind the game: a riser a frame stalled a phone for up to a second, and its sound with it), for this
+            // visit only (not kept in IndexedDB, see above).
+            RF_WARN("audio: the page brought no sound bank: baking it here (slow on a phone)");
             if (!bank_->bake(*music_, rate_, false, firstTrack)) return false;
-            if (!bank_->saveCache(cache, key)) RF_WARN("audio: could not cache the baked one-shots (%s)", cache);
 #else
             if (defaults.waiting) {
                 // 2026-11-16: on a worker, the app drawing its loading screen meanwhile (BandDefaults::waiting).
