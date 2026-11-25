@@ -31,11 +31,10 @@ else()
 endif()
 
 # The browser build (docs/WEB.md): Emscripten (scripts/build-web.ps1), WebGL2 instead of Vulkan, one thread; served by the PC.
-# WebAssembly SIMD (Safari 16.4+, Chrome 91+) lets the compiler vectorise the band's DSP and the simulation's loops, as NEON does
-# on a phone.
+# (No WebAssembly SIMD: a browser without it, Safari before iOS 16.4, cannot load the module at all; the owner's phones stopped
+# starting when it was on, and the speed came from the start-up and audio fixes, not from it.)
 if(EMSCRIPTEN)
   set(RF_WEB ON)
-  add_compile_options(-msimd128)
 else()
   set(RF_WEB OFF)
 endif()

@@ -54,7 +54,8 @@ The Emscripten SDK: `git clone https://github.com/emscripten-core/emsdk D:\Stuff
 | Start-up screen | the loading screen | the page's: LOADING SOUND n%, LOADING SAVES, STARTING; anything that goes wrong before the first frame is printed under it (a picture of the phone's screen tells what happened) |
 | Tier | the first-launch probe (GPU timers), then the governor | no timers in a browser: Medium on a touch screen, High on a computer, or SETTINGS' choice; **no governor** unless `?governor=1` (the audio is rendered between the frames on the one thread, so frames run late whatever the GPU: in headless Chrome on this PC's RX 9070 XT it fell to Low in seconds, and without GPU timers it never steps back up) |
 | Heard clock | snaps past 25 ms, slews 10% a frame | the queue's own timestamps; without them (silent, no tap yet) snaps only past 150 ms and slews 3% a frame |
-| Code | NEON | WebAssembly SIMD (`-msimd128`: Safari 16.4+, Chrome 91+) |
+| Code | NEON | plain WebAssembly: no SIMD (a browser without it, Safari before iOS 16.4, cannot load the module at all; with it on, the owner's phones stopped starting) |
+| Canvas | the panel | sized by the page's CSS (not SDL's fill-document mode, which hides every other element of the page: the start-up screen and its log, and the "turn your phone" cover) |
 | Co-op | LAN, UDP | **not in the browser** (no UDP from a page): the title shows no CO-OP |
 | Haptics | the Vibrator | none (Safari has no vibration) |
 
@@ -67,8 +68,11 @@ Chrome as an iPhone with the CPU slowed four times (`web-shot.mjs --phone --cpu 
 were cheap (p50 18 ms) but 19 in 20 s took over 50 ms and the slowest 1.25 s: the band baking the later Tracks' risers a piece a
 frame on the one thread. And SDL's ScriptProcessor needs that thread every 43 ms, so every such frame was a gap in the sound. Three
 changes: the bank baked on the PC and brought by the page (baking all of it in the browser took 15 s there), the audio queued ahead
-in Web Audio instead of the ScriptProcessor, and the canvas capped at 1000 pixels in its short side (was 1200) with WebAssembly SIMD.
-The same benchmark after: no frame over 50 ms (the slowest 37 ms), p99 22 ms, no gap in the queue, the clock from timestamps.
+in Web Audio instead of the ScriptProcessor, and the canvas capped at 1000 pixels in its short side (was 1200). The same benchmark
+after: no frame over 50 ms (the slowest 37 ms), p99 22 ms, no gap in the queue, the clock from timestamps. (WebAssembly SIMD was
+on for that build too and was taken out after it: the phones then stopped at "LOADING SOUND 100%", then at "STARTING". A module a
+browser cannot compile aborts at once, and the page's "RAVEFORM STOPPED" was written over by the sound bank's download still
+running; now a failure's message stays, with the errors under it.)
 
 What the WebGL2 renderer does differently from the Vulkan one (all inside `renderer_gl.cpp`):
 

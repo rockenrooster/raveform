@@ -157,8 +157,8 @@ bool App::init() {
     ios::deviceModel(device_, sizeof device_);
     std::snprintf(os_, sizeof os_, "%s", SDL_GetPlatform());
 #elif RF_WEB
-    // docs/WEB.md: the page's canvas filling the page, at the page's pixel ratio (web/index.html caps it), drawn by WebGL2 (an
-    // OpenGL ES 3.0 context: opaque, no depth, no multisampling; the renderer's targets are its own).
+    // docs/WEB.md: the page's canvas (its CSS fills the page), at the page's pixel ratio (web/index.html caps it), drawn by WebGL2
+    // (an OpenGL ES 3.0 context: opaque, no depth, no multisampling; the renderer's targets are its own).
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
@@ -166,7 +166,9 @@ bool App::init() {
     SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 0);
     SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE, 0);
     SDL_GL_SetAttribute(SDL_GL_MULTISAMPLEBUFFERS, 0);
-    window_ = SDL_CreateWindow("RAVEFORM", 0, 0, SDL_WINDOW_OPENGL | SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_FILL_DOCUMENT);
+    // (Resizable, sized by the page's CSS: SDL's fill-document mode hides every other element of the page, and with them the page's
+    // start-up screen and its log, and the "turn your phone" cover.)
+    window_ = SDL_CreateWindow("RAVEFORM", 0, 0, SDL_WINDOW_OPENGL | SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_RESIZABLE);
     std::snprintf(device_, sizeof device_, "%s", web::touchFirst() ? "browser (touch)" : "browser");
     std::snprintf(os_, sizeof os_, "%s", SDL_GetPlatform());
 #else

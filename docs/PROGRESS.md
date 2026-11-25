@@ -29,6 +29,16 @@ a frame on the page's one thread; SDL's ScriptProcessor, fed from that thread ev
   again, the saves get 8 s before the game starts without them, and the start-up screen says which step it is on and prints any
   error. Seen in headless Chrome as a phone (CPU slowed 4x) with a 73 MB entry planted in IndexedDB: after a reload the entry is
   gone, a small file beside it kept, the game on screen within 2.5 s.
+- **Then "Now it gets stuck at starting".** Both reports stop at the same place, after the downloads and before the game made its
+  window (SDL's fill-document mode hid the whole page there, the start-up screen with it), and the first build (no SIMD) had run on
+  the same phones. The likeliest cause: the WebAssembly SIMD turned on with the fixes above (`-msimd128`): a browser without it
+  (Safari before iOS 16.4) cannot compile the module, which aborts at once, and the page's "RAVEFORM STOPPED" was then written over
+  by the sound bank's download still running ("LOADING SOUND 100%", then "STARTING"). SIMD is off again; a failure's message now
+  stays (`web/index.html`), with the start-up's last log lines and every error under it, so a picture of the phone's screen says
+  what happened; the canvas is sized by CSS instead of fill-document (which also hid the "turn your phone" cover). Checked with a
+  deliberately cut `raveform.wasm`: the page stays on RAVEFORM STOPPED with the CompileError under it; the real build starts. Also
+  run in Playwright's WebKit (Safari's engine, the Windows build): it starts there (that build has no Web Audio). Still not seen
+  on the owner's phones (none free).
 
 ## 2026-11-24, the browser build: the game as a web page the PC serves to iPhones
 

@@ -21,6 +21,9 @@
 #include "core/log.h"
 #include "core/platform.h"
 #include "core/save_file.h"
+#if RF_WEB
+#include <emscripten/heap.h>
+#endif
 
 namespace rf {
 
@@ -132,7 +135,7 @@ bool Band::init(const AudioArgs& args, const BandDefaults& defaults, AudioDevice
         // path): 73 MB read back there on every visit held the start up (and web/pre.js deletes what the first builds left).
         loaded = bank_->loadCache("/assets/baked_audio.bin", key);
         std::remove("/assets/baked_audio.bin");
-        if (loaded) RF_LOG("audio: the baked one-shots came with the page");
+        if (loaded) RF_LOG("audio: the baked one-shots came with the page (memory now %u MB)", static_cast<u32>(emscripten_get_heap_size() >> 20));
 #endif
         if (!loaded && !bank_->loadCache(cache, key)) {
             // M5 (start-up, PLAN: cold start to playing within 5 s): the drum kits and risers of the Tracks the run does not

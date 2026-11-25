@@ -6,7 +6,7 @@ Module.preRun = Module.preRun || [];
 // - The first browser builds also kept the baked sound bank there (73 MB): every visit then read it back before the game could
 //   start, slowly on a phone (the owner: "stuck at loading sound at 100%"). The page brings the bank now (below), so that entry
 //   is deleted from the database first, without reading it (IDBFS's own database: named after the mount, store FILE_DATA, keyed
-//   by path; a database that is not there yet is not created here).
+//   by path; a database that is not there yet is created as IDBFS would).
 // - A database that does not answer (some Safari versions, private windows) does not hold the game up: after 8 s it starts
 //   without the saves.
 Module.preRun.push(function () {
@@ -33,7 +33,13 @@ Module.preRun.push(function () {
     load();
     return;
   }
-  open.onupgradeneeded = function (e) { e.target.transaction.abort(); };  // (not there yet: nothing to delete, nothing created)
+  open.onupgradeneeded = function (e) {
+    // Not there yet: created as IDBFS creates it (its store and index), so IDBFS finds what it expects next.
+    var db = e.target.result;
+    var store = db.objectStoreNames.contains('FILE_DATA') ? e.target.transaction.objectStore('FILE_DATA')
+                                                          : db.createObjectStore('FILE_DATA');
+    if (!store.indexNames.contains('timestamp')) store.createIndex('timestamp', 'timestamp', { unique: false });
+  };
   open.onerror = function (e) { e.preventDefault(); load(); };
   open.onblocked = load;
   open.onsuccess = function () {
