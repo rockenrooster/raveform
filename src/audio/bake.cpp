@@ -1439,23 +1439,40 @@ constexpr u32 kCacheMagic = 0x42534652u;  // "RFSB"
 constexpr u32 kCacheVersion = 9;  // M5: tables sized for ten Tracks; the major-third effects; the recipes; (6) the upgrades'
                                   // one-shots; (7) the rim shot; (8) the fights' recipes (crack, crackle, reversed Dash, thup,
                                   // short gong); (9) a boss's hits (tick, knock)
+constexpr u32 kCacheVersion16 = kCacheVersion | 0x10000u;  // the same, each sample's values in 16 bits (saveCache's pcm16)
+constexpr size_t kChunk16 = 4096;
 template <typename T>
 bool put(FILE* f, const T& v) { return std::fwrite(&v, sizeof v, 1, f) == 1; }
 template <typename T>
 bool get(FILE* f, T& v) { return std::fread(&v, sizeof v, 1, f) == 1; }
 }  // namespace
 
-bool SampleBank::saveCache(const char* path, u64 key) const {
+bool SampleBank::saveCache(const char* path, u64 key, bool pcm16) const {
     // M7 (crash-safe saves): written to a temporary file, flushed and renamed over the old one (core/save_file).
     SaveFile sf;
     if (!saveBegin(sf, path)) return false;
     FILE* f = sf.f;
-    bool ok = put(f, kCacheMagic) && put(f, kCacheVersion) && put(f, key) && put(f, count_) && put(f, bytes_);
+    bool ok = put(f, kCacheMagic) && put(f, pcm16 ? kCacheVersion16 : kCacheVersion) && put(f, key) && put(f, count_) && put(f, bytes_);
     for (u32 i = 0; ok && i < count_; ++i) {
         const Sample& s = samples_[i];
         ok = put(f, s.frames) && put(f, s.channels) && put(f, s.midi) && put(f, s.tag) && std::fwrite(s.name, sizeof s.name, 1, f) == 1;
         const size_t n = static_cast<size_t>(s.frames) * s.channels;
-        if (ok && n) ok = std::fwrite(s.data, sizeof(float), n, f) == n;
+        if (!ok || !n) continue;
+        if (!pcm16) {
+            ok = std::fwrite(s.data, sizeof(float), n, f) == n;
+            continue;
+        }
+        // The sample's peak, then each value in steps of peak / 32767 (within half a step: 96 dB under the peak).
+        float peak = 0.0f;
+        for (size_t k = 0; k < n; ++k) peak = std::fmax(peak, std::fabs(s.data[k]));
+        ok = put(f, peak);
+        const float to = peak > 0.0f ? 32767.0f / peak : 0.0f;
+        i16 chunk[kChunk16];
+        for (size_t k = 0; ok && k < n; k += kChunk16) {
+            const size_t m = n - k < kChunk16 ? n - k : kChunk16;
+            for (size_t j = 0; j < m; ++j) chunk[j] = static_cast<i16>(std::lrint(s.data[k + j] * to));
+            ok = std::fwrite(chunk, sizeof(i16), m, f) == m;
+        }
     }
     ok = ok && put(f, kits_) && put(f, clap_) && put(f, snare_) && put(f, shaker_) && put(f, pulse_) && put(f, impact_) && put(f, risers_) &&
          put(f, riserCount_) && put(f, swellHalf_) && put(f, swellBar_) && put(f, sfxFirst_) && put(f, sfxCount_) && put(f, inhale_) &&
@@ -1510,7 +1527,8 @@ bool SampleBank::loadCache(const char* path, u64 key) {
     u32 magic = 0, version = 0, count = 0;
     u64 fileKey = 0, bytes = 0;
     bool ok = get(f, magic) && get(f, version) && get(f, fileKey) && get(f, count) && get(f, bytes) && magic == kCacheMagic &&
-              version == kCacheVersion && fileKey == key && count <= kMaxSamples;
+              (version == kCacheVersion || version == kCacheVersion16) && fileKey == key && count <= kMaxSamples;
+    const bool pcm16 = version == kCacheVersion16;
     release();
     for (u32 i = 0; ok && i < count; ++i) {
         Sample& s = samples_[i];
@@ -1519,8 +1537,22 @@ bool SampleBank::loadCache(const char* path, u64 key) {
         const size_t n = static_cast<size_t>(s.frames) * s.channels;
         if (!ok) break;
         s.data = static_cast<float*>(std::malloc(sizeof(float) * (n ? n : 1)));
-        ok = s.data && (n == 0 || std::fread(s.data, sizeof(float), n, f) == n);
         count_ = i + 1;
+        if (!s.data || n == 0) {
+            ok = s.data != nullptr;
+        } else if (!pcm16) {
+            ok = std::fread(s.data, sizeof(float), n, f) == n;
+        } else {
+            float peak = 0.0f;
+            ok = get(f, peak) && std::isfinite(peak) && peak >= 0.0f;
+            const float from = peak / 32767.0f;
+            i16 chunk[kChunk16];
+            for (size_t k = 0; ok && k < n; k += kChunk16) {
+                const size_t m = n - k < kChunk16 ? n - k : kChunk16;
+                ok = std::fread(chunk, sizeof(i16), m, f) == m;
+                for (size_t j = 0; ok && j < m; ++j) s.data[k + j] = static_cast<float>(chunk[j]) * from;
+            }
+        }
     }
     u32 tail = 0;
     ok = ok && get(f, kits_) && get(f, clap_) && get(f, snare_) && get(f, shaker_) && get(f, pulse_) && get(f, impact_) && get(f, risers_) &&

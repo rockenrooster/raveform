@@ -130,12 +130,21 @@ void Play::screenCoopJoin(Ui& ui) {
     const float right = W - std::fmax(132.0f * s, ui.insetMax().x);
     if (browser_) browser_->poll(net::wireNowUs());
     coopMessageT_ += frameDt_;
+#if RF_WEB
+    pageJoinStep();  // (docs/WEB.md: a join's channel opens first; then the session, and the lobby)
+    if (screen_ != Screen::CoopJoin) return;
+    const char* where = "THE ROOMS OPEN ON THIS WEB PAGE, FROM ANY NETWORK";
+    const char* listTitle = "OPEN ROOMS";
+#else
+    const char* where = "SAME WI-FI, OR JOIN ONE PHONE'S HOTSPOT";
+    const char* listTitle = "ROOMS ON THIS NETWORK";
+#endif
     ui.text({cx, 116.0f * s}, 60.0f * s, palette_->accent, 1.4f, "CO-OP");
-    ui.text({cx, 170.0f * s}, 13.0f * s, white, 0.7f, "SAME WI-FI, OR JOIN ONE PHONE'S HOTSPOT");
+    ui.text({cx, 170.0f * s}, 13.0f * s, white, 0.7f, where);
 
     // Left: the rooms heard in the last 3 s, one row each (however many times each was heard), up to four.
     const float lx0 = m, lx1 = cx - 60.0f * s, lcx = 0.5f * (lx0 + lx1), rowW = lx1 - lx0, rowH = 90.0f * s;
-    ui.text({lx0, 196.0f * s}, 16.0f * s, white, 0.8f, "ROOMS ON THIS NETWORK", 0.0f);
+    ui.text({lx0, 196.0f * s}, 16.0f * s, white, 0.8f, listTitle, 0.0f);
     net::BeaconInfo shown[4];
     u32 rooms = 0;
     for (u32 k = 0; browser_ && k < browser_->count() && rooms < 4; ++k) shown[rooms++] = browser_->room(k);
@@ -277,7 +286,8 @@ void Play::screenCoopJoin(Ui& ui) {
     }
     const bool ready = typingIp_ ? parseIPv4(ipTyped_) != 0 : codeLen_ == 4;
     if (ui.pill(171, {px + 110.0f * s, rowY}, {180.0f * s, 80.0f * s}, "JOIN", 30.0f * s, true, ready) || (keyPrimary_ && ready)) join = true;
-    if (ui.pill(172, {px, 1003.0f * s}, {380.0f * s, 70.0f * s}, typingIp_ ? "TYPE A ROOM CODE" : "TYPE AN ADDRESS", 20.0f * s, false, true, false,
+    if (!RF_WEB &&  // (a page has no addresses to type: docs/WEB.md)
+        ui.pill(172, {px, 1003.0f * s}, {380.0f * s, 70.0f * s}, typingIp_ ? "TYPE A ROOM CODE" : "TYPE AN ADDRESS", 20.0f * s, false, true, false,
                 Vec3{0.6f, 0.6f, 0.6f})) {
         typingIp_ = !typingIp_;
         if (band_) band_->playSfx(audio::Sfx::UiTick);
@@ -296,7 +306,11 @@ void Play::screenCoopJoin(Ui& ui) {
                 const net::BeaconInfo* b = browser_ ? browser_->byCode(low) : nullptr;
                 const u32 own = net::preferredLocalIPv4();
                 coopJoinBy_ = 1;
-                if (b) {
+                if (RF_WEB) {
+#if RF_WEB
+                    joinRoom(net::pageRoomAddress(low), net::kGamePort);  // (the room server knows every room by its code)
+#endif
+                } else if (b) {
                     joinRoom(b->address, b->port);
                 } else if (own) {
                     joinRoom(net::roomCodeHost(low, own), net::kGamePort);
@@ -340,16 +354,29 @@ void Play::screenCoopLobby(Ui& ui) {
     }
     net::Session& se = *session_;
     const bool connecting = se.state() == net::SessionState::Connecting;
+#if RF_WEB
+    // The browser build: the host's code comes from the site's room server a moment after the room opens (web/net.js).
+    const int page = se.host() && !se.roomCode() ? net::pageHostState() : 0;
+    const char* waiting = page == -3 ? "THIS BROWSER HAS NO WEBRTC: NOBODY CAN JOIN THIS ROOM"
+                          : page == -2 ? "NO CONNECTION TO THE ROOM SERVER: TRYING AGAIN"
+                          : page ? "OPENING THE ROOM ..." : nullptr;
+    const char* where = "FRIENDS OPEN THIS WEB PAGE, TAP CO-OP AND JOIN WITH THE CODE";
+#else
+    const char* waiting = nullptr;
+    const char* where = "SAME WI-FI, OR JOIN ONE PHONE'S HOTSPOT";
+#endif
     ui.text({cx, 190.0f * s}, 14.0f * s, white, 0.8f, connecting ? "JOINING..." : "ROOM CODE");
     {
         char code[5];
         net::roomCodeEncode(se.roomCode(), code);
-        if (!connecting) {
+        if (waiting) {
+            ui.text({cx, 338.0f * s}, 18.0f * s, white, 0.8f, waiting);
+        } else if (!connecting) {
             ui.draw().pools.glow({cx, 270.0f * s}, 420.0f * s, gold * 0.10f);
             ui.tube({cx, 330.0f * s}, 120.0f * s, gold, white, gold, 1.6f, code);
         }
     }
-    ui.text({cx, 369.0f * s}, 13.0f * s, white, 0.7f, "SAME WI-FI, OR JOIN ONE PHONE'S HOTSPOT");
+    ui.text({cx, 369.0f * s}, 13.0f * s, white, 0.7f, where);
 
     // The four seats: taken (the player's colour field, glass, a pool, the ship with its halo, name and state), joining
     // (the ring at 0.8, no glass, the ship at a third) or open (a dashed white ring). Tapping your own plays your lead.

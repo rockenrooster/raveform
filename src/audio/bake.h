@@ -55,7 +55,9 @@ public:
     // M3 stage B (start-up): the baked bank on disk (TECH_SPEC 11: cached baked audio). key names what
     // was baked (the music data's hash, which includes the DSP version, and the sample rate); a file with
     // another key, or a damaged one, is not used. Load and save time only.
-    bool saveCache(const char* path, u64 key) const;
+    // pcm16 (the browser build's bank, downloaded by every new player: docs/WEB.md): each sample in 16-bit steps of its own peak,
+    // half the bytes; loadCache reads either kind.
+    bool saveCache(const char* path, u64 key, bool pcm16 = false) const;
     bool loadCache(const char* path, u64 key);
     // The key for `musicHash` at `rate` (Band::init's, and raveform_headless --bake-cache's for the browser build, docs/WEB.md).
     static u64 cacheKey(u64 musicHash, u32 rate) { return musicHash ^ (static_cast<u64>(rate) * 0x9E3779B97F4A7C15ull); }

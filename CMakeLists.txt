@@ -687,8 +687,8 @@ elseif(RF_WEB)
   target_compile_options(raveform_web PRIVATE -Wall -Wextra -Werror)
   target_link_options(raveform_web PRIVATE
     -sENVIRONMENT=web -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=134217728 -sSTACK_SIZE=4194304
-    -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 -lidbfs.js "--pre-js=${RF_ROOT}/web/pre.js")
-  set_property(TARGET raveform_web APPEND PROPERTY LINK_DEPENDS ${RF_ROOT}/web/pre.js)
+    -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 -lidbfs.js "--pre-js=${RF_ROOT}/web/pre.js" "--pre-js=${RF_ROOT}/web/net.js")
+  set_property(TARGET raveform_web APPEND PROPERTY LINK_DEPENDS ${RF_ROOT}/web/pre.js ${RF_ROOT}/web/net.js)
   set(RF_WEB_PAGE index.html manifest.webmanifest)
   foreach(f ${RF_WEB_PAGE})
     add_custom_command(TARGET raveform_web POST_BUILD

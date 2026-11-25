@@ -1,0 +1,4 @@
+# Netlify (docs/WEB.md): the sound bank's parts are named by their bytes' hash (scripts/build-web.ps1), so a browser keeps them for
+# good and a returning player downloads nothing; a new bank comes under new names.
+/bank/*
+  Cache-Control: public, max-age=31536000, immutable

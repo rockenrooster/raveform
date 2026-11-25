@@ -15,6 +15,35 @@
 #include <netinet/in.h>
 #endif
 
+#if RF_WEB
+#include <emscripten.h>
+// The browser build (docs/WEB.md): the page's room server and WebRTC (web/net.js) stand in for the beacon's broadcast and for
+// the joiner's first datagram. (JavaScript strings in double quotes: a single-quoted word is a C++ character constant.)
+EM_JS(void, rf_rtc_host_open, (), { RFNet.hostOpen(); });
+EM_JS(void, rf_rtc_host_close, (), { RFNet.hostClose(); });
+EM_JS(int, rf_rtc_host_state, (), { return RFNet.hostState(); });
+EM_JS(void, rf_rtc_beacon, (const unsigned char* data, unsigned size), { RFNet.beacon(HEAPU8.slice(data, data + size)); });
+EM_JS(void, rf_rtc_browse, (int on), { RFNet.browse(on != 0); });
+EM_JS(unsigned, rf_rtc_rooms, (unsigned char* out, unsigned capacity), {
+    var at = 0;
+    RFNet.rooms().forEach(function(b) {
+        if (at + b.length <= capacity) {
+            HEAPU8.set(b, out + at);
+            at += b.length;
+        }
+    });
+    return at;
+});
+EM_JS(void, rf_rtc_join_start, (unsigned code), { RFNet.joinStart(code); });
+EM_JS(void, rf_rtc_join_cancel, (), { RFNet.joinCancel(); });
+EM_JS(void, rf_rtc_leave, (), { RFNet.leave(); });
+EM_JS(int, rf_rtc_join_state, (char* reason, unsigned capacity), {
+    var s = RFNet.joinState();
+    if (s == -1) stringToUTF8(RFNet.joinReason(), reason, capacity);
+    return s;
+});
+#endif
+
 namespace rf::net {
 
 namespace {
@@ -113,6 +142,11 @@ bool beaconParse(const u8* data, u32 size, BeaconInfo& out) {
 // ---------------------------------------------------------------------------------------------- local addresses
 
 u32 localIPv4s(LocalIPv4* out, u32 capacity) {
+#if RF_WEB
+    (void)out;
+    (void)capacity;
+    return 0;  // (a page cannot see its addresses; it needs none: web/net.js)
+#endif
     u32 n = 0;
     const auto add = [&](u32 a, u32 m) {
         if (!a || (a >> 24) == 127 || (a >> 16) == ((169u << 8) | 254u) || n >= capacity) return;  // loopback, link-local
@@ -174,6 +208,16 @@ u32 preferredLocalIPv4() {
 bool BeaconSender::start(WireKind kind, const NetSim& sim) {
     stop();
     kind_ = kind;
+#if RF_WEB
+    if (kind == WireKind::Udp) {
+        // The room opens on the site's room server; the code comes back a moment later (pageHostState).
+        rf_rtc_host_open();
+        socket_ = 1;
+        nextUs_ = 0;
+        sent_ = 0;
+        return true;
+    }
+#endif
     socket_ = wireDatagramOpen(kind, sim, 0, true);
     nextUs_ = 0;
     sent_ = 0;
@@ -181,6 +225,13 @@ bool BeaconSender::start(WireKind kind, const NetSim& sim) {
 }
 
 void BeaconSender::stop() {
+#if RF_WEB
+    if (socket_ && kind_ == WireKind::Udp) {
+        rf_rtc_host_close();  // (the room leaves the list; its channels close once ENet's goodbye is out)
+        socket_ = 0;
+        return;
+    }
+#endif
     if (socket_) wireDatagramClose(socket_);
     socket_ = 0;
 }
@@ -190,6 +241,13 @@ void BeaconSender::update(i64 nowUs, const BeaconInfo& info) {
     nextUs_ = nowUs + kBeaconEveryUs;
     u8 buf[kBeaconBytes];
     if (!beaconWrite(info, buf, sizeof buf)) return;
+#if RF_WEB
+    if (kind_ == WireKind::Udp) {
+        if (info.code) rf_rtc_beacon(buf, sizeof buf);  // the newest goes to the room server with the page's next call
+        ++sent_;
+        return;
+    }
+#endif
     // The limited broadcast, and each network's own (a PC with several adapters sends the first on one only).
     wireDatagramSend(socket_, 0xFFFFFFFFu, kBeaconUdpPort, buf, sizeof buf);
     if (kind_ == WireKind::Udp) {
@@ -203,6 +261,15 @@ void BeaconSender::update(i64 nowUs, const BeaconInfo& info) {
 
 bool BeaconBrowser::start(WireKind kind) {
     stop();
+#if RF_WEB
+    if (kind == WireKind::Udp) {
+        rf_rtc_browse(1);  // the site's room server, asked every few seconds while the join screen is open
+        socket_ = 1;
+        count_ = malformed_ = 0;
+        lastError_ = 0;
+        return true;
+    }
+#endif
     netRef_ = netInit();  // (Winsock on Windows: the join screen listens before any session has started the library)
     socket_ = wireDatagramOpen(kind, NetSim{}, kBeaconUdpPort, true);
     count_ = malformed_ = 0;
@@ -211,6 +278,12 @@ bool BeaconBrowser::start(WireKind kind) {
 }
 
 void BeaconBrowser::stop() {
+#if RF_WEB
+    if (socket_ == 1) {
+        rf_rtc_browse(0);
+        socket_ = 0;
+    }
+#endif
     if (socket_) wireDatagramClose(socket_);
     socket_ = 0;
     count_ = 0;
@@ -220,6 +293,25 @@ void BeaconBrowser::stop() {
 
 void BeaconBrowser::poll(i64 nowUs) {
     if (!socket_) return;
+#if RF_WEB
+    if (socket_ == 1) {
+        // The server's list as it last came (each a beacon, checked as one heard on Wi-Fi would be).
+        u8 list[kMaxRooms * kBeaconBytes];
+        const u32 n = rf_rtc_rooms(list, sizeof list);
+        count_ = 0;
+        for (u32 at = 0; at + kBeaconBytes <= n && count_ < kMaxRooms; at += kBeaconBytes) {
+            BeaconInfo b;
+            if (!beaconParse(list + at, kBeaconBytes, b)) {
+                ++malformed_;
+                continue;
+            }
+            b.address = pageRoomAddress(b.code);
+            b.seenUs = nowUs;
+            rooms_[count_++] = b;
+        }
+        return;
+    }
+#endif
     u8 buf[256];
     for (u32 guard = 0; guard < 64; ++guard) {
         u32 from = 0;
@@ -263,5 +355,16 @@ const BeaconInfo* BeaconBrowser::byCode(u16 code) const {
         if (rooms_[k].code == code) return &rooms_[k];
     return nullptr;
 }
+
+#if RF_WEB
+int pageHostState() { return rf_rtc_host_state(); }
+void pageJoinStart(u16 code) { rf_rtc_join_start(code); }
+int pageJoinState(char* reason, u32 capacity) {
+    if (reason && capacity) reason[0] = 0;
+    return rf_rtc_join_state(reason, capacity);
+}
+void pageJoinCancel() { rf_rtc_join_cancel(); }
+void pageLeave() { rf_rtc_leave(); }
+#endif
 
 }  // namespace rf::net

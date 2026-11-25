@@ -2212,8 +2212,8 @@ int main(int argc, char** argv) {
     if (!bank->bake(*music, kRate)) return 1;
     if (opt.bakeCache) {
         // docs/WEB.md: a phone's browser would bake for many seconds on its one thread; the PC bakes once and the page brings the
-        // file (the cache's format is the same in the browser: fixed-size fields, little-endian).
-        if (!bank->saveCache(opt.bakeCache, SampleBank::cacheKey(music->hash, kRate))) return 1;
+        // file (the cache's format is the same in the browser: fixed-size fields, little-endian), in 16 bits: half the download.
+        if (!bank->saveCache(opt.bakeCache, SampleBank::cacheKey(music->hash, kRate), true)) return 1;
         std::printf("baked one-shots (%u, %.1f MB) cached in %s\n", bank->count(), static_cast<double>(bank->bytes()) / 1048576.0, opt.bakeCache);
         return 0;
     }

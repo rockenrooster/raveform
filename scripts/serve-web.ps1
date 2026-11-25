@@ -10,7 +10,7 @@ param(
 )
 . "$PSScriptRoot\env.ps1"
 
-$dir = Join-Path $RF_ROOT "build\web-$Config"
+$dir = Join-Path $RF_ROOT "build\web-$Config\site"  # (the site as Netlify gets it; its room server too: docs/WEB.md)
 if (-not (Test-Path (Join-Path $dir 'raveform.wasm'))) { throw "No browser build in $dir (run scripts\build-web.ps1 first)" }
 $node = (Get-Command node -ErrorAction Stop).Source
 

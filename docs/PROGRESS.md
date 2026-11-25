@@ -4,6 +4,30 @@ The network engineer's follow-up to M4 (the Moto-hosted error's cause and fix, t
 moving Shoals, remote players predicted on direct links, the tools) is in `docs/PROGRESS_m4_net.md` (merged into main with
 M5 part 4; protocol `0x52460505` holds both). The sound engineer's M5 work is in `docs/PROGRESS_m5_audio.md` (merged 6121b37).
 
+## 2026-11-25, co-op in the browser, and the site ready for Netlify
+
+The owner: "I have a free tier netlify account. Can you publish it for me? Make sure the co-op works with whoever is playing the
+Web app. You get one chance to publish since I have just the free tier." docs/WEB.md "Co-op in the browser" and "On Netlify" have
+the design; in short:
+
+- **Co-op over WebRTC**: `src/net/wire.cpp`'s Udp sockets are the page's in the browser build; ENet's datagrams go on WebRTC data
+  channels (unordered, never resent) that `web/net.js` holds. The session, lobby, sync and corrections are the apps' own, untouched.
+- **The room server** (`web/netlify/coop_core.mjs`: a Netlify function over Netlify Blobs on the site, a Map in
+  `scripts/serve_web.mjs` here) gives a host its code, lists the rooms (their beacons) for the join screen and passes a joiner's
+  offer and the host's answer; then the two pages talk directly. `node tests/coop_server_check.mjs`: all passed.
+- **The sound bank in 16 bits** (`SampleBank::saveCache(..., pcm16)`, each sample in steps of its own peak; `loadCache` reads both;
+  the save tests check every value within half a step): 36.5 MB, was 72.9, in five parts under 8 MB named by its hash
+  (`bank.json`; `web/_headers` lets browsers keep them for good). Every new player downloads it: on the free plan's credits this
+  is about twice the players a month.
+- Measured here, two headless Chromes through the local room server: the joiner found the room in the list (and, in another run,
+  by tapping through the title's CO-OP and the room row on a phone-sized page), the channel opened, the run started on the same
+  bar line on both; rtt 28-31 ms (a frame's servicing on each side), loss 0-0.1%, census 9/0 and 17/0, kills predicted 146,
+  confirmed 143, undone 0; a code nobody holds says NO ROOM AAAA IS OPEN. Playwright's WebKit on Windows has no WebRTC (nor Web
+  Audio), so Safari's channels are not verified here: the page says THIS BROWSER HAS NO WEBRTC where a browser lacks it.
+- Not done: no TURN relay (two pages that cannot reach each other directly cannot play: some mobile networks); web and app players
+  cannot play together (UDP and WebRTC); a phone locked long enough for the channel's consent to lapse (about 30 s) does not come
+  back to its room.
+
 ## 2026-11-24, shots dropped in frames without a tick (120 Hz panels, phone browsers, and the app)
 
 The owner, on the browser build running at last: "the bullets are not running correctly. The auto aim and the aimed bullets. It's

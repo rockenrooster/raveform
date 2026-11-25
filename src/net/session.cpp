@@ -2100,6 +2100,13 @@ void Session::send(i64 localUs, const PlayerPose& pose) {
     if (host()) refillBudgets(localUs);
     const World& w = *world_;
     if (host() && (state_ == SessionState::Lobby || state_ == SessionState::Running)) {
+#if RF_WEB
+        // The browser build: the site's room server gives the code, a moment after the room opens (web/net.js).
+        if (cfg_.beacon && cfg_.wire == WireKind::Udp && !roomCode_ && pageHostState() > 0) {
+            roomCode_ = static_cast<u16>(pageHostState());
+            lobbyDirty_ = true;
+        }
+#endif
         // M4 stage B: the lobby to every client on each change, and the beacon (twice a second) for the joiners.
         if (lobbyDirty_) {
             MsgLobby m;

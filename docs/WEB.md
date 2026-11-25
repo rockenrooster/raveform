@@ -3,21 +3,21 @@
 The owner, 2026-11-24: "can you port this game to run as a HTML web page on my computer so iPhone users can play the game?" This
 page is how the browser build is made and served, how it differs from the apps, and what has not been verified yet.
 
-**Status: built, and played in headless Chrome on this PC (desktop size and an iPhone's, touch emulated); the page reached from a
+**Status: built, and played in headless Chrome on this PC (desktop size and an iPhone's, touch emulated), co-op too (two pages); the page reached from a
 phone over the Wi-Fi; not yet played on an iPhone.** The checklist at the end is what to look at on one.
 
 ## Play it
 
 ```powershell
-scripts\build-web.ps1            # build\web-release\ (index.html, raveform.js, raveform.wasm, the icons)
-scripts\serve-web.ps1            # serves it on port 8080 and prints this PC's addresses
+scripts\build-web.ps1            # build\web-release\site\: the whole site (the page, the game, the icons, the sound bank in parts)
+scripts\serve-web.ps1            # serves it (and the co-op room server) on port 8080 and prints this PC's addresses
 ```
 
 A phone on the same network as the PC opens `http://<the PC's address>:8080/` in Safari or Chrome: on 2026-11-24 the phones' Wi-Fi
 is `192.168.137.x` and the PC is **http://192.168.137.4:8080/**. On an iPhone, **Share, Add to Home Screen** makes it an app of its
 own: full screen, without Safari's bars (Safari cannot put a page in full screen on an iPhone). Turn the phone sideways; the first
-tap starts the sound. A phone on another network (mobile data, a friend's house) cannot reach the PC: that would need the page on
-the internet (GitHub Pages, say), which is the owner's call.
+tap starts the sound. A phone on another network (mobile data, a friend's house) cannot reach the PC: the site on Netlify ("On
+Netlify", below) is for that.
 
 The server (`scripts/serve_web.mjs`) runs on **Node**, because this PC's firewall already lets Node accept connections (the
 owner's own rule, "Node.js JavaScript Runtime"); nothing in the firewall was changed. Python's server was tried first and the
@@ -56,7 +56,7 @@ The Emscripten SDK: `git clone https://github.com/emscripten-core/emsdk D:\Stuff
 | Heard clock | snaps past 25 ms, slews 10% a frame | the queue's own timestamps; without them (silent, no tap yet) snaps only past 150 ms and slews 3% a frame |
 | Code | NEON | plain WebAssembly: no SIMD (a browser without it, Safari before iOS 16.4, cannot load the module at all; with it on, the owner's phones stopped starting) |
 | Canvas | the panel | sized by the page's CSS (not SDL's fill-document mode, which hides every other element of the page: the start-up screen and its log, and the "turn your phone" cover) |
-| Co-op | LAN, UDP | **not in the browser** (no UDP from a page): the title shows no CO-OP |
+| Co-op | LAN, UDP: beacons on 47777, ENet on 47778 | **WebRTC data channels** carry ENet's datagrams unchanged (unordered, never resent: UDP's terms), found through the site's **room server** (below); any network, not one Wi-Fi; web players with web players only |
 | Haptics | the Vibrator | none (Safari has no vibration) |
 
 Why WebGL2 and one thread: the PC serves the page over plain `http` on the local network, which a browser does not treat as a secure
@@ -89,6 +89,49 @@ The page (`web/index.html`) caps the canvas at about 1000 pixels in its short si
 tablet or a large monitor fewer), asks for full screen on the first tap where the browser allows it, sets iOS's audio session to
 playback (the ring switch does not mute the music), resumes the sound on a tap, and covers a phone held upright with "turn your
 phone sideways".
+
+## Co-op in the browser
+
+The owner, 2026-11-25: "Make sure the co-op works with whoever is playing the Web app." A page cannot send UDP, so the game's own
+protocol (ENet over `src/net/wire.cpp`'s datagram layer) runs on **WebRTC data channels** instead: `wire.cpp`'s Udp sockets are
+the page's in the browser build (`rf_rtc_*`), and `web/net.js` (a second `--pre-js`) holds the channels, unordered and never
+resent, so a datagram arrives or is lost as on UDP and ENet resends what must arrive. Nothing above the datagrams changed: the
+session, the lobby, the clock sync, the corrections and the shared pause are the apps'.
+
+The players find each other through the site's **room server** (`web/netlify/coop_core.mjs`; a Netlify function on the site, a
+Map in `scripts/serve_web.mjs` on the PC; `node tests/coop_server_check.mjs` checks it):
+
+- HOST A ROOM opens a room on the server and gets its code (four symbols, the apps' alphabet); the lobby shows OPENING THE ROOM
+  until it comes. The host's page calls every 2 s in the lobby (10 s while a run is on) with its beacon (the 34 bytes a host
+  broadcasts on Wi-Fi) and takes the offers waiting for it.
+- The join screen lists the rooms heard in the last 30 s (asked every 3 s: OPEN ROOMS); tapping one, or a code on the pad, sends
+  this page's offer under the code; the host answers; the channel opens straight between the two pages (STUN, Google's and
+  Cloudflare's, tells each page its address as the internet sees it), and only then does the session start over it ("JOINING
+  ROOM ..." on the message line until then; a failure says why there).
+- The server sees the rooms, the offers and the answers, never the game. A room not heard for 30 s is not listed; after 10
+  minutes it is deleted. A host's secret keeps others from its room; each visitor's address may call 240 times a minute.
+
+What it cannot do: **no relay (TURN)**. Two pages connect directly or not at all; behind some mobile networks' NATs neither can
+reach the other, and the join says NO WAY THROUGH TO THE HOST FROM HERE: TRY ANOTHER WI-FI. A relay needs an account with a TURN
+provider (Cloudflare's and Metered's have free tiers): the owner's call. And web players play with web players only: the apps
+speak UDP, a page WebRTC.
+
+## On Netlify
+
+The site is `build\web-release\site\` as `scripts\build-web.ps1` leaves it (the page, the game, the icons, `_headers`, and the
+sound bank as `bank.json` and parts under 8 MB, named by the bank's hash so a browser keeps them for good), and the room server's
+function, `web\netlify\functions\coop.mjs` (its one dependency, `@netlify/blobs`, from `web\package.json`: `npm install` in `web\`
+first). The Netlify CLI deploys both without a build on Netlify's side, from `web\`:
+
+```powershell
+npx netlify-cli@27.20.1 deploy --dir ..\build\web-release\site --functions netlify\functions          # a draft: its own URL, free
+npx netlify-cli@27.20.1 deploy --dir ..\build\web-release\site --functions netlify\functions --prod   # the site itself
+```
+
+The free plan (2026-11): 300 credits a month for the whole account; **a production deploy costs 15**, a draft or a failed one
+nothing; bandwidth 20 credits a GB; 2 credits per 10,000 requests; functions 10 a GB-hour. A new player downloads about 42 MB (the
+16-bit sound bank, 36 MB, was 73 MB in floats), so 285 credits are about 340 new players a month (a returning one downloads almost
+nothing). **When the credits run out, every site of the account is paused** until the month turns.
 
 ## Not verified (the first iPhone)
 

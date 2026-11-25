@@ -597,13 +597,12 @@ void Play::drawTitleControls(Ui& ui, const TitleLook& tl, bool taps) {
         setHudFade(tl.side);
         if (modeShown(sim::Mode::OneTrack)) drawModePill(ui, sink, tl.sideTaps && taps, tl.pillPressed);
         const float y = 800.0f * s + sink, capY = y + (52.0f + 28.0f + 12.0f) * s;
-#if !RF_WEB  // (docs/WEB.md: co-op is the apps' own; a browser cannot send the game's UDP)
         if (ui.pill(11, {cx - 560.0f * s, y}, {340.0f * s, 104.0f * s}, "CO-OP", 30.0f * s, false) && tl.sideTaps && taps) {
             if (band_) band_->playSfx(audio::Sfx::UiConfirm);
             openCoop();
         }
-        ui.text({cx - 560.0f * s, capY}, 12.0f * s, white, 0.5f, "2-4 PLAYERS   ONE WI-FI");
-#endif
+        // (docs/WEB.md: in a browser the players find each other through the site's room server, from any network)
+        ui.text({cx - 560.0f * s, capY}, 12.0f * s, white, 0.5f, RF_WEB ? "2-4 PLAYERS   ON THE WEB" : "2-4 PLAYERS   ONE WI-FI");
         if (ui.pill(12, {cx + 560.0f * s, y}, {340.0f * s, 104.0f * s}, "SETTINGS", 30.0f * s, false) && tl.sideTaps && taps) openSettings(Screen::Title);
         ui.text({cx + 560.0f * s, capY}, 12.0f * s, white, 0.5f, "SOUND   CONTROLS   LOOK");
     }

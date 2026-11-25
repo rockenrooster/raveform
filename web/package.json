@@ -1,0 +1,8 @@
+{
+  "private": true,
+  "description": "The browser build's room server on Netlify (docs/WEB.md): its one dependency, bundled into the function by netlify deploy",
+  "type": "module",
+  "dependencies": {
+    "@netlify/blobs": "11.1.11"
+  }
+}

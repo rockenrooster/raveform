@@ -5,6 +5,7 @@
 
 #include "net/wire.h"
 
+#include "core/platform.h"
 #include "game/rng.h"
 
 #include <atomic>
@@ -14,6 +15,27 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+
+#if RF_WEB
+#include <emscripten.h>
+// The browser build (docs/WEB.md): a page has no UDP. A Udp socket there is the page's own: what ENet sends goes on the WebRTC
+// data channel to that address and what arrives on one is received (web/net.js), the datagrams unchanged. (JavaScript strings in
+// double quotes: a single-quoted word is a C++ character constant.)
+EM_JS(int, rf_rtc_send, (unsigned host, unsigned port, const unsigned char* data, unsigned size), {
+    return RFNet.send(host >>> 0, port, HEAPU8.slice(data, data + size)) ? 1 : 0;
+});
+EM_JS(int, rf_rtc_receive, (unsigned char* data, unsigned capacity, unsigned* host, unsigned short* port), {
+    var d = RFNet.recv();
+    if (!d) return 0;
+    if (d.data.length > capacity) return -2;
+    HEAPU8.set(d.data, data);
+    HEAPU32[host >> 2] = d.addr;
+    HEAPU16[port >> 1] = d.port;
+    return d.data.length;
+});
+EM_JS(int, rf_rtc_pending, (), { return RFNet.pending(); });
+EM_JS(void, rf_rtc_reset, (), { RFNet.reset(); });
+#endif
 
 namespace rf::net {
 
@@ -72,6 +94,9 @@ struct VSocket {
     u32 destCount = 0, destNext = 0;
 };
 
+// A real UDP socket of the OS (in the browser build a Udp socket is the page's: web/net.js).
+bool osSocket(const VSocket& s) { return s.kind == WireKind::Udp && !RF_WEB; }
+
 VSocket g_sockets[kSockets];
 Spin g_table;
 std::atomic<u32> g_ephemeral{50000};
@@ -127,6 +152,10 @@ void deliver(VSocket& s, u32 dstHost, u16 dstPort, const u8* data, u16 size) {
         deliverLoopback(s, dstHost, dstPort, data, size);
         return;
     }
+#if RF_WEB
+    if (!rf_rtc_send(dstHost, dstPort, data, size)) ++s.stats.noRoute;  // no channel open to it, or a full one: lost, as on UDP
+    return;
+#endif
     ENetAddress a;
     a.host = dstHost;
     a.port = dstPort;
@@ -348,10 +377,13 @@ ENetSocket rf_enet_socket_create(ENetSocketType type) {
         s.stats = WireStats{};
         s.destCount = s.destNext = 0;
         s.os = ENET_SOCKET_NULL;
-        if (s.kind == WireKind::Udp) {
+        if (osSocket(s)) {
             s.os = enet_socket_create(type);
             if (s.os == ENET_SOCKET_NULL) return ENET_SOCKET_NULL;
         }
+#if RF_WEB
+        if (s.kind == WireKind::Udp) rf_rtc_reset();  // (nothing left over from the page's last session)
+#endif
         s.used = true;
         return handleOf(i);
     }
@@ -361,7 +393,7 @@ ENetSocket rf_enet_socket_create(ENetSocketType type) {
 int rf_enet_socket_bind(ENetSocket h, const ENetAddress* address) {
     VSocket* s = sock(h);
     if (!s) return -1;
-    if (s->kind == WireKind::Udp) return enet_socket_bind(s->os, address);
+    if (osSocket(*s)) return enet_socket_bind(s->os, address);
     Hold hold(g_table);
     u16 port = address ? address->port : 0;
     if (port && loopbackAt(port) && loopbackAt(port) != s) return -1;  // taken
@@ -374,7 +406,7 @@ int rf_enet_socket_bind(ENetSocket h, const ENetAddress* address) {
 int rf_enet_socket_get_address(ENetSocket h, ENetAddress* address) {
     VSocket* s = sock(h);
     if (!s || !address) return -1;
-    if (s->kind == WireKind::Udp) return enet_socket_get_address(s->os, address);
+    if (osSocket(*s)) return enet_socket_get_address(s->os, address);
     address->host = s->host;
     address->port = s->port;
     return 0;
@@ -383,7 +415,7 @@ int rf_enet_socket_get_address(ENetSocket h, ENetAddress* address) {
 int rf_enet_socket_set_option(ENetSocket h, ENetSocketOption option, int value) {
     VSocket* s = sock(h);
     if (!s) return -1;
-    if (s->kind == WireKind::Udp) return enet_socket_set_option(s->os, option, value);
+    if (osSocket(*s)) return enet_socket_set_option(s->os, option, value);
     return 0;
 }
 
@@ -391,7 +423,7 @@ void rf_enet_socket_destroy(ENetSocket h) {
     VSocket* s = sock(h);
     if (!s) return;
     Hold hold(g_table);
-    if (s->kind == WireKind::Udp && s->os != ENET_SOCKET_NULL) enet_socket_destroy(s->os);
+    if (osSocket(*s) && s->os != ENET_SOCKET_NULL) enet_socket_destroy(s->os);
     s->os = ENET_SOCKET_NULL;
     s->used = false;  // its buffers stay for the next socket
 }
@@ -435,7 +467,7 @@ int rf_enet_socket_send(ENetSocket h, const ENetAddress* address, const ENetBuff
     }
     const u16 sz = static_cast<u16>(size);
     if (!s->sim.active()) {
-        if (s->kind == WireKind::Udp) {
+        if (osSocket(*s)) {
             const int r = enet_socket_send(s->os, address, buffers, count);
             if (r < 0) ++s->stats.sendErrors;
             return r < 0 ? r : static_cast<int>(size);
@@ -487,7 +519,7 @@ int rf_enet_socket_send(ENetSocket h, const ENetAddress* address, const ENetBuff
 int rf_enet_socket_receive(ENetSocket h, ENetAddress* address, ENetBuffer* buffers, size_t count) {
     VSocket* s = sock(h);
     if (!s || count < 1) return -1;
-    if (s->kind == WireKind::Udp) {
+    if (osSocket(*s)) {
         const int r = enet_socket_receive(s->os, address, buffers, count);
         if (r > 0) {
             s->stats.recvBytes += static_cast<u64>(r);
@@ -495,6 +527,22 @@ int rf_enet_socket_receive(ENetSocket h, ENetAddress* address, ENetBuffer* buffe
         }
         return r;
     }
+#if RF_WEB
+    if (s->kind == WireKind::Udp) {
+        unsigned host = 0;
+        unsigned short port = 0;
+        const int r = rf_rtc_receive(static_cast<unsigned char*>(buffers[0].data), static_cast<unsigned>(buffers[0].dataLength), &host, &port);
+        if (r > 0) {
+            if (address) {
+                address->host = host;
+                address->port = port;
+            }
+            s->stats.recvBytes += static_cast<u64>(r);
+            ++s->stats.recvDatagrams;
+        }
+        return r;
+    }
+#endif
     Hold hold(s->inboxLock);
     if (!s->inboxCount) return 0;
     const Datagram& d = s->inbox[s->inboxHead];
@@ -514,8 +562,14 @@ int rf_enet_socket_receive(ENetSocket h, ENetAddress* address, ENetBuffer* buffe
 int rf_enet_socket_wait(ENetSocket h, enet_uint32* condition, enet_uint32 timeout) {
     VSocket* s = sock(h);
     if (!s) return -1;
-    if (s->kind == WireKind::Udp) return enet_socket_wait(s->os, condition, timeout);
-    // Loopback: never blocks (RAVEFORM services ENet with a zero timeout).
+    if (osSocket(*s)) return enet_socket_wait(s->os, condition, timeout);
+    // Loopback (and the page's sockets): never blocks (RAVEFORM services ENet with a zero timeout).
+#if RF_WEB
+    if (condition && s->kind == WireKind::Udp) {
+        *condition = rf_rtc_pending() ? ENET_SOCKET_WAIT_RECEIVE : ENET_SOCKET_WAIT_NONE;
+        return 0;
+    }
+#endif
     if (condition) *condition = s->inboxCount ? ENET_SOCKET_WAIT_RECEIVE : ENET_SOCKET_WAIT_NONE;
     return 0;
 }

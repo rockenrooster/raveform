@@ -4,6 +4,7 @@
 // --phone: an iPhone held sideways (852 x 393 CSS pixels at density 3, touch, coarse pointer); else a desktop page of --size.
 // --cpu N: the page's CPU slowed N times (Chrome's throttling: a phone's main thread, roughly).
 // --fast-frames: no vsync, animation frames as fast as they come (what a 120 Hz panel does to the frame loop, and more).
+// --port N: the browser's DevTools port (9333): two at once on other ports are two players (co-op over the page's room server).
 // Steps, in order: wait:<ms>  shot:<name> (<out>/<name>.png)  tap:<x>,<y> (fractions of the page)  drag:<x0>,<y0>,<x1>,<y1>,<ms>
 //                  hold:<x>,<y>,<ms> (a finger down that long)  key:<key> (Enter, Escape, ArrowUp, w ...)  eval:<javascript>
 import { spawn } from 'node:child_process';
@@ -21,6 +22,7 @@ for (let i = 0; i < args.length; ++i) {
   else if (a === '--phone') opt.phone = true;
   else if (a === '--cpu') opt.cpu = Number(args[++i]);  // CPU slowed this many times (a phone's main thread, roughly)
   else if (a === '--fast-frames') opt.fastFrames = true;  // no vsync: animation frames as fast as they come (a 120 Hz panel and more)
+  else if (a === '--port') opt.port = Number(args[++i]);
   else opt.steps.push(a);
 }
 const browsers = [
@@ -31,7 +33,7 @@ const browsers = [
 if (!browsers.length) throw new Error('no Chrome or Edge found (set RF_BROWSER)');
 mkdirSync(opt.out, { recursive: true });
 
-const port = 9333;
+const port = opt.port || 9333;
 const profile = mkdtempSync(join(tmpdir(), 'rf-web-shot-'));
 const [w, h] = opt.size.split('x').map(Number);
 const browser = spawn(browsers[0], [

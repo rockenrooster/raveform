@@ -335,6 +335,10 @@ private:
     bool permissionAsked_ = false;
     u8 coopJoinBy_ = 0;            // how the last join began: 0 from the list, 1 by a room code, 2 by an address
     bool coopSeated_ = false;      // the session reached the lobby (a refusal or no answer before that is a join message)
+    // The browser build (docs/WEB.md): a join opens the page's channel to the room first (web/net.js), then the session over it.
+    u16 pageJoinCode_ = 0;
+    bool pageJoining_ = false, pageJoined_ = false;
+    void pageJoinStep();
     // The join screen's address, typed on the system keyboard (screens.md: TYPE AN ADDRESS).
 public:
     bool wantsTextInput() const { return flow_ && screen_ == Screen::CoopJoin && typingIp_ && !session_; }

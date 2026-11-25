@@ -255,6 +255,22 @@ void testBakedAudio() {
     }
     // After all that the bank bakes and loads as new.
     CHECK(bank->saveCache(p, key) && other->loadCache(p, key) && other->count() == bank->count());
+    // The browser build's bank (docs/WEB.md): 16 bits, about half the bytes, every value within half a step of its sample's peak.
+    CHECK(bank->saveCache(p, key, true) && other->loadCache(p, key) && other->count() == bank->count() && other->bytes() == bank->bytes());
+    CHECK(sizeOf(p) < full * 0.55);
+    {
+        bool close = true;
+        for (u32 i = 0; i < bank->count() && close; ++i) {
+            const Sample& a = bank->sample(static_cast<i32>(i));
+            const Sample& b = other->sample(static_cast<i32>(i));
+            const size_t n = static_cast<size_t>(a.frames) * a.channels;
+            float peak = 0.0f;
+            for (size_t k = 0; k < n; ++k) peak = std::fmax(peak, std::fabs(a.data[k]));
+            for (size_t k = 0; k < n && close; ++k) close = std::fabs(a.data[k] - b.data[k]) <= peak * (0.5f / 32767.0f) * 1.01f + 1e-9f;
+            close = close && a.frames == b.frames && a.channels == b.channels;
+        }
+        CHECK(close);
+    }
     std::remove(p);
     delete other;
     delete bank;

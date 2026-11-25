@@ -9,6 +9,7 @@
 // (a home network, a phone's hotspot): a joiner puts its own address's high 16 bits in front. Sixteen symbols, so a
 // character carries four bits; the ones easily confused (0 O, 1 I L, 2 Z, 5 S, 8 B, U V) are left out.
 
+#include "core/platform.h"
 #include "core/types.h"
 #include "net/wire.h"
 
@@ -97,5 +98,20 @@ private:
     int lastError_ = 0;
     bool netRef_ = false;  // the network library held while listening (the join screen comes before any session)
 };
+
+#if RF_WEB
+// The browser build (docs/WEB.md, web/net.js): a page has no UDP, so no beacons. A host's room opens on the site's room server,
+// which gives the code; the join screen lists the rooms the server has (BeaconBrowser, each still a beacon); a joiner's WebRTC
+// channel to the host opens before its session starts, and ENet's datagrams go on it.
+constexpr u32 kPageRoomNet = 0x0A4D0000u;  // 10.77.x.y: a room's host as a joiner's ENet addresses it, the code in the low 16 bits
+inline u32 pageRoomAddress(u16 code) { return kPageRoomNet | code; }
+// The room's code (1..65535) once the server has given it; -1 not yet, -2 the server cannot be reached (it keeps asking), -3 this
+// browser has no WebRTC (nobody could join).
+int pageHostState();
+void pageJoinStart(u16 code);
+int pageJoinState(char* reason, u32 capacity);  // 0 opening, 1 open, -1 failed (why, in capitals, for the screen), -2 none
+void pageJoinCancel();
+void pageLeave();  // the session is over: the channel closes once ENet's goodbye has gone
+#endif
 
 }  // namespace rf::net

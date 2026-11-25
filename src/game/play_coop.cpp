@@ -87,6 +87,10 @@ static void closeBrowser(net::BeaconBrowser* b) {
 
 bool Play::hostRoom() {
     if (session_) return false;
+#if RF_WEB
+    if (pageJoining_) net::pageJoinCancel();
+    pageJoining_ = pageJoined_ = false;
+#endif
     closeBrowser(browser_);
     session_ = new (std::nothrow) net::Session;
     if (!session_) return false;
@@ -127,13 +131,34 @@ bool Play::hostRoom() {
     screen_ = Screen::CoopLobby;
     char code[5];
     net::roomCodeEncode(session_->roomCode(), code);
+#if RF_WEB
+    (void)code;
+    RF_LOG("net: hosting a room: its code comes from the site's room server (web/net.js)");
+#else
     RF_LOG("net: hosting a room: code %s (%u.%u.x.x network), port %u", code, net::preferredLocalIPv4() >> 24,
            (net::preferredLocalIPv4() >> 16) & 255u, c.port);
+#endif
     return true;
 }
 
 bool Play::joinRoom(u32 ip, u16 port) {
     if (session_ || !ip) return false;
+#if RF_WEB
+    // The browser build: first the page's channel to the room's host (web/net.js: the site's room server, then WebRTC); the
+    // session starts over it once it is open (pageJoinStep). A room's address here is 10.77.x.y, its code in the low 16 bits.
+    if (!pageJoined_) {
+        pageJoinCode_ = static_cast<u16>(ip & 0xFFFFu);
+        pageJoining_ = true;
+        net::pageJoinStart(pageJoinCode_);
+        char code[5];
+        net::roomCodeEncode(pageJoinCode_, code);
+        std::snprintf(coopMessage_, sizeof coopMessage_, "JOINING ROOM %s ...", code);
+        coopMessageT_ = 0.0f;
+        RF_LOG("net: joining room %s through the site's room server", code);
+        return true;
+    }
+    pageJoined_ = false;
+#endif
     closeBrowser(browser_);
     session_ = new (std::nothrow) net::Session;
     if (!session_) return false;
@@ -150,6 +175,9 @@ bool Play::joinRoom(u32 ip, u16 port) {
     if (!session_->start(c, world_, net::contentHash() ^ opt_.contentSalt)) {
         delete session_;
         session_ = nullptr;
+#if RF_WEB
+        net::pageLeave();
+#endif
         world_->setNet(NetRole::Solo, 1);
         world_->resetRun(opt_.seed, clock_.heardNow(), 1);
         world_->requestRestart();
@@ -168,6 +196,30 @@ bool Play::joinRoom(u32 ip, u16 port) {
     return true;
 }
 
+#if RF_WEB
+void Play::pageJoinStep() {
+    // The browser build: the join's channel, while it opens (the join screen calls this each frame). Open: the session starts
+    // over it; failed: why, on the message line.
+    if (!pageJoining_ || session_) return;
+    char why[96];
+    const int state = net::pageJoinState(why, sizeof why);
+    if (state == 0) {
+        coopMessageT_ = 0.0f;  // ("JOINING ROOM ..." stays up)
+        return;
+    }
+    pageJoining_ = false;
+    if (state == 1) {
+        pageJoined_ = true;
+        joinRoom(net::pageRoomAddress(pageJoinCode_), net::kGamePort);
+        return;
+    }
+    net::pageJoinCancel();
+    std::snprintf(coopMessage_, sizeof coopMessage_, "%s", state == -1 && why[0] ? why : "COULD NOT JOIN THE ROOM");
+    coopMessageT_ = 0.0f;
+    RF_WARN("net: the join did not open: %s", coopMessage_);
+}
+#endif
+
 void Play::coopRecordScore() {
     // The run's numbers go to this device's high scores (GAME_DESIGN 10: scores are kept when the host leaves).
     if (!session_ || !netRunStarted_ || coopOver_) return;
@@ -185,6 +237,10 @@ void Play::leaveCoop(const char* message) {
     delete bots_;
     bots_ = nullptr;
     closeBrowser(browser_);
+#if RF_WEB
+    net::pageLeave();  // a joiner's channel (a pending one closes at once; an open one after ENet's goodbye)
+    pageJoining_ = pageJoined_ = false;
+#endif
     world_->setNet(NetRole::Solo, 1);
     world_->resetRun(opt_.seed, clock_.heardNow(), 1);
     world_->requestRestart();
@@ -447,6 +503,10 @@ void Play::coopAutoStep() {
         coopJoinBy_ = 1;
         const net::BeaconInfo* b = browser_ ? browser_->byCode(low) : nullptr;
         const u32 own = net::preferredLocalIPv4();
+#if RF_WEB
+        joinRoom(net::pageRoomAddress(low), net::kGamePort);  // (the room server knows every room by its code)
+        return;
+#endif
         if (b) joinRoom(b->address, b->port);
         else if (own) joinRoom(net::roomCodeHost(low, own), net::kGamePort);
         else RF_WARN("net: --coop join:%s: no network address of this device", target);
