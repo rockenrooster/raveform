@@ -254,7 +254,7 @@ private:
     void uiPointer(Vec2 pos, bool down);
     void buildInput(sim::StickInput& in);
     void attractInput(sim::StickInput& in);  // the title's demo bot: steered, the assist firing, its stick eased, no dashes
-    void runTick(double music0, double music1, bool firstOfFrame);
+    void runTick(double music0, double music1);
     void afterTick();
     void bandFrame();
     void conductBand();
@@ -465,6 +465,8 @@ private:
     float intensity_ = 0.15f;
     float intensityPosted_ = -1.0f;
     u32 bandShots_ = 0;  // lead-rule shots the band reported (diagnostics)
+    double bandPending_[32] = {};  // the lead rule's heard steps not yet given to a tick (Play::frame, runTick; TickInput::shots' size)
+    u32 bandPendingCount_ = 0;
     u32 killsPending_[3] = {};
     u32 shardsPending_ = 0;
     double lastShardTick_ = -1e9;

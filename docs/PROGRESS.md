@@ -4,6 +4,19 @@ The network engineer's follow-up to M4 (the Moto-hosted error's cause and fix, t
 moving Shoals, remote players predicted on direct links, the tools) is in `docs/PROGRESS_m4_net.md` (merged into main with
 M5 part 4; protocol `0x52460505` holds both). The sound engineer's M5 work is in `docs/PROGRESS_m5_audio.md` (merged 6121b37).
 
+## 2026-11-24, shots dropped in frames without a tick (120 Hz panels, phone browsers, and the app)
+
+The owner, on the browser build running at last: "the bullets are not running correctly. The auto aim and the aimed bullets. It's
+like it's missing and skipping shots". **The cause is not the browser's**: the lead rule's heard steps (Band::computeShots, every
+frame) were handed to the sim only on the first tick of the frame they were heard in (`Play::runTick`'s `firstOfFrame`), and a
+frame with no tick dropped them. The sim ticks at 60 Hz, so any faster frame rate loses volleys: about half at 120 Hz, which is
+what Chrome on the owner's 120 Hz phones runs a page at, and **also the app's default on a 120 Hz panel** (SETTINGS frame rate
+Auto = the panel's highest), so the 12R and the S25 Ultra have been losing them in the app too; at 60 Hz a few, when a frame
+runs short. Measured with the browser build in headless Chrome without vsync (about 780 frames a second, a bot playing, 19
+bars): 42 volleys before, 417 after.
+- **The fix** (`Play::frame`, `runTick`): the heard steps wait in `bandPending_` for the next tick, which fires them all, each
+  advanced by the time since its step (as before); none while a hit-stop holds the world or a pause freezes it (as before).
+
 ## 2026-11-24, the browser build on phones: the stalls and the gaps in the sound
 
 The owner, on the first browser build: "It doesn't run very well and it's very glitchy sounding on mobile browsers like iPhone and

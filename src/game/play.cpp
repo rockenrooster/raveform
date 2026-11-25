@@ -332,6 +332,7 @@ void Play::frame(float realDt) {
     paused_ = frozen;
     if (frozen) {
         stats_.ticksLastFrame = 0;
+        bandPendingCount_ = 0;  // (a volley waiting as the pause began is not fired after it)
         bandFrame();
         if (opt_.picture[0]) {
             // Picture scripts keep their own clock through a pause (they script the count-in).
@@ -367,20 +368,28 @@ void Play::frame(float realDt) {
     if (bandDrives_) songlineBand();
 
     stats_.ticksLastFrame = 0;
+    // The lead rule's heard steps this frame (Band::computeShots) wait for the next tick to fire them. A frame with no tick (frames
+    // faster than the sim's 60 Hz: a 90 or 120 Hz panel, a phone's browser) used to drop them: about half the volleys at 120 Hz
+    // (the owner, 2026-11-24, in the browser build: "missing and skipping shots").
+    if (bandDrives_ && band_) {
+        const BeatView& v = band_->view();
+        for (u32 k = 0; k < v.shotCount && bandPendingCount_ < countOf(bandPending_); ++k) bandPending_[bandPendingCount_++] = v.shots[k].tick;
+    }
     // A hit-stop (a boss's death, look.md §5) holds the ticks and the view's clock while the song runs on; the
     // ticks it held run in the frames after it, three a frame, on the same musical positions.
     const bool held = clock_.simTime() < hitStopUntil_;
     if (held) {
         alpha_ = 1.0f;
+        bandPendingCount_ = 0;  // (no volleys while the world is held, as before)
     } else if (fixed && clock_.simTime() - tickEnd_ < 1.5 * kDt) {
         tickEnd_ = clock_.simTime();
-        runTick(music1_, clock_.musicAt(tickEnd_), true);
+        runTick(music1_, clock_.musicAt(tickEnd_));
         alpha_ = 1.0f;
     } else {
         u32 n = 0;
         while (clock_.simTime() - tickEnd_ >= static_cast<double>(kDt) - 1e-9 && n < 3) {
             tickEnd_ += kDt;
-            runTick(music1_, clock_.musicAt(tickEnd_), n == 0);
+            runTick(music1_, clock_.musicAt(tickEnd_));
             ++n;
         }
         // Beyond three ticks a frame, drop time rather than spiral (TECH_SPEC 4); not while catching up a hit-stop.
@@ -452,7 +461,7 @@ void Play::pictureFrame() {
     if (scriptTick_ > 60u * (m5Pic_ != 0xFFFF ? 75u : 30u)) pictureDone_ = true;  // a script that never triggers ends after 30 s (M5: 75)
 }
 
-void Play::runTick(double music0, double music1, bool firstOfFrame) {
+void Play::runTick(double music0, double music1) {
     TickInput in;
     in.music0 = music0;
     in.music1 = music1;
@@ -465,18 +474,19 @@ void Play::runTick(double music0, double music1, bool firstOfFrame) {
     // While the band plays, the shots are the lead rule's heard steps (TECH_SPEC 6.3), each advanced by
     // the time since its step; without it, the sim fires on its own grid.
     in.bandShots = bandDrives_ && clock_.fromBand() && world_->setup().mode != Mode::Songline;  // (SONGLINE: the sim's own grid fires)
-    if (in.bandShots && firstOfFrame) {
-        const BeatView& v = band_->view();
+    if (in.bandShots) {
+        // Every heard step waiting since the last tick (Play::frame), each advanced by the time since it.
         const float tps = clock_.ticksPerSecond();
-        for (u32 k = 0; k < v.shotCount && in.shotCount < countOf(in.shots); ++k) {
+        for (u32 k = 0; k < bandPendingCount_ && in.shotCount < countOf(in.shots); ++k) {
             ShotRequest& r = in.shots[in.shotCount++];
-            r.tick = v.shots[k].tick;
+            r.tick = bandPending_[k];
             r.player = 0;
-            const float adv = static_cast<float>((music1 - v.shots[k].tick) / tps);
+            const float adv = static_cast<float>((music1 - bandPending_[k]) / tps);
             r.advanceS = adv < 0.0f ? 0.0f : (adv > 0.1f ? 0.1f : adv);
         }
         bandShots_ += in.shotCount;
     }
+    bandPendingCount_ = 0;
     // M5 part 3: the song's bars against the run's (Singularity's and the Sweeper's phase follow the band's).
     world_->setSongBarShift(static_cast<i64>(std::llround((coop() ? netBandOffset_ : clock_.offset()) / kTicksPerBar)));
     const u64 t0 = nowNs();

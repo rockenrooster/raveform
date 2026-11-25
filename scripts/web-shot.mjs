@@ -3,6 +3,7 @@
 //   node scripts/web-shot.mjs --url "http://localhost:8080/?silent" --out captures/web [--phone] [--size 1600x720] <steps...>
 // --phone: an iPhone held sideways (852 x 393 CSS pixels at density 3, touch, coarse pointer); else a desktop page of --size.
 // --cpu N: the page's CPU slowed N times (Chrome's throttling: a phone's main thread, roughly).
+// --fast-frames: no vsync, animation frames as fast as they come (what a 120 Hz panel does to the frame loop, and more).
 // Steps, in order: wait:<ms>  shot:<name> (<out>/<name>.png)  tap:<x>,<y> (fractions of the page)  drag:<x0>,<y0>,<x1>,<y1>,<ms>
 //                  hold:<x>,<y>,<ms> (a finger down that long)  key:<key> (Enter, Escape, ArrowUp, w ...)  eval:<javascript>
 import { spawn } from 'node:child_process';
@@ -19,6 +20,7 @@ for (let i = 0; i < args.length; ++i) {
   else if (a === '--size') opt.size = args[++i];
   else if (a === '--phone') opt.phone = true;
   else if (a === '--cpu') opt.cpu = Number(args[++i]);  // CPU slowed this many times (a phone's main thread, roughly)
+  else if (a === '--fast-frames') opt.fastFrames = true;  // no vsync: animation frames as fast as they come (a 120 Hz panel and more)
   else opt.steps.push(a);
 }
 const browsers = [
@@ -35,7 +37,8 @@ const [w, h] = opt.size.split('x').map(Number);
 const browser = spawn(browsers[0], [
   '--headless=new', `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`, `--window-size=${w},${h}`,
   '--mute-audio', '--autoplay-policy=no-user-gesture-required', '--no-first-run', '--no-default-browser-check',
-  '--ignore-gpu-blocklist', '--enable-gpu', '--enable-unsafe-swiftshader', 'about:blank',
+  '--ignore-gpu-blocklist', '--enable-gpu', '--enable-unsafe-swiftshader',
+  ...(opt.fastFrames ? ['--disable-gpu-vsync', '--disable-frame-rate-limit'] : []), 'about:blank',
 ], { stdio: 'ignore' });
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
